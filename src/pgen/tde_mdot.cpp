@@ -234,8 +234,6 @@ void Mesh::InitUserMeshData(ParameterInput *pin) {
   //rad_inject2 = pin->GetOrAddReal("problem", "rad_inject2", 407.886);
   
   inj_thresh = pin->GetOrAddReal("problem", "inj_thresh", 7.53);
-  rad_inject = pin->GetOrAddReal("problem", "rad_inject", 400.0);
-  phi_inject = pin->GetOrAddReal("problem", "phi_inj", 3.14);
   theta_inject = pin->GetOrAddReal("problem", "theta_inject", PI/2.0);
   dens_jump_refine = pin->GetOrAddReal("problem", "dens_jump_refine", 1.0e6);
   dens_jump_derefine = pin->GetOrAddReal("problem", "dens_jump_derefine", 1.0e-6);
