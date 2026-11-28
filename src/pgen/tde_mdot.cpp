@@ -50,6 +50,7 @@ static Real h_stream;
 //static Real r0, inj_thresh, b0;
 //static Real rad_inject2; //rad_inject,  phi_inject;
 static Real inj_thresh;
+int use_sph_dis_inj;
 int rho1_flag;
 int uniform_stream;
 int user_fallback_rate;
@@ -58,6 +59,15 @@ int inj_print_flag;
 
 //Initialize domain
 static Real rho_init, press_init;
+
+//non-uniform theta grid
+int uniform_theta_grid;
+//Real h_compress;
+Real ThetaMeshGen(Real x, RegionSize rs) {
+  // non-uniform theta grid, following convention in Noble et al, HARM modified Kerr-Schild
+  Real h = 0.3; //hard coded for now ~1.7 times wider at pole, h=0.1 ~1.9 wider at pole
+  return PI * x + 0.5 * (1.0 - h) * std::sin(2.0 * PI * x);
+}
 
 //opacity tables
 static AthenaArray<Real> opacitytable;
@@ -211,6 +221,7 @@ void Mesh::InitUserMeshData(ParameterInput *pin) {
   local_vphi = pin->GetReal("problem", "local_vphi");
   local_vtheta = pin->GetOrAddReal("problem", "local_vtheta", 0.0);
   //local_press = pin->GetReal("problem", "local_press");
+  use_sph_dis_inj = pin->GetOrAddInteger("problem", "use_sph_dis_inj", 1);
   rho1_flag = pin->GetOrAddInteger("problem", "rho1_flag", 0);
   uniform_stream = pin->GetOrAddInteger("problem", "uniform_stream", 1);
   user_fallback_rate = pin->GetOrAddInteger("problem", "user_fallback_rate", 0);
@@ -227,6 +238,8 @@ void Mesh::InitUserMeshData(ParameterInput *pin) {
   rad_coarse_thresh = pin->GetOrAddReal("problem", "rad_coarse_thresh", 0.1);
   ph_coarse_thresh = pin->GetOrAddReal("problem", "ph_coarse_thresh", 0.01);
   th_coarse_thresh = pin->GetOrAddReal("problem", "th_coarse_thresh", 0.01);
+
+  uniform_theta_grid = pin->GetOrAddInteger("problem", "uniform_theta_grid", 1);
 
   //stream injection boundary
   //b0 = pin->GetOrAddReal("problem", "b0", 0.1);
@@ -300,6 +313,9 @@ void Mesh::InitUserMeshData(ParameterInput *pin) {
   for(int i=0; i<mdot_table_ng; ++i){
     fscanf(fmdot_table,"%lf",&(mdot_table(i)));
   }
+
+  if (uniform_theta_grid==0)
+    EnrollUserMeshGenerator(X2DIR, ThetaMeshGen);
 
   if (NR_RADIATION_ENABLED){
     //Enroll rad boundaries
@@ -1022,18 +1038,20 @@ void StreamInjectOuterX1(MeshBlock *pmb, Coordinates *pco, AthenaArray<Real> &pr
 	Real y_inj = r_inj * sin(ph_inj) * sin(th_inj);
 	Real z_inj = r_inj * cos(th_inj);
 
-	//we can try saying that if the distance to injection point is within a range rinj_thresh
-	Real d_inj = sqrt((x_now - x_inj)*(x_now - x_inj)+
+	Real d_inj;
+	if (use_sph_dis_inj==1){
+	  d_inj = sqrt(r_coord * r_coord + r_inj * r_inj
+		       - 2.0 * r_coord * r_inj * (sin(th_coord) * sin(th_inj) * cos(ph_coord-ph_inj)
+						  + cos(th_coord)*cos(th_inj))); //spherical distance from injection point
+	}else{
+	  d_inj = sqrt((x_now - x_inj)*(x_now - x_inj)+
 			  (y_now - y_inj)*(y_now - y_inj)+
 			  (z_now - z_inj)*(z_now - z_inj));
+	}
 
 	//printf("in boundary, d_inj:%g, rinj_thresh:%g\n", d_inj, rinj_thresh);
 	if (d_inj < inj_thresh){ //injection cells
           
-          Real dist = sqrt(r_coord * r_coord + r_inj * r_inj
-			   - 2.0 * r_coord * r_inj * (sin(th_coord) * sin(th_inj) * cos(ph_coord-ph_inj)
-			   + cos(th_coord)*cos(th_inj))); //spherical distance from injection point
-
 	  if (inj_print_flag==1){
 	    printf("boundary: r:%g, phi:%g, theta:%g, x:%g, y:%g, z:%g, d_inj:%g, x_inj:%g, y_inj:%g, z_inj:%g\n", r_coord, ph_coord, th_coord, x_now, y_now, z_now, d_inj, x_inj, y_inj, z_inj);
 	  }
@@ -1041,7 +1059,7 @@ void StreamInjectOuterX1(MeshBlock *pmb, Coordinates *pco, AthenaArray<Real> &pr
 	  if (uniform_stream == 1){
 	    prim(IDN,k,j,ie+i) = local_dens_now_;
 	  }else{
-	    prim(IDN,k,j,ie+i) = local_dens_now_*exp(-(dist * dist)/(h_stream * h_stream)/2.0);
+	    prim(IDN,k,j,ie+i) = local_dens_now_*exp(-(d_inj * d_inj)/(h_stream * h_stream)/2.0);
 	  }
 	  prim(IVX,k,j,ie+i) = local_vr; 
 	  prim(IVY,k,j,ie+i) = local_vtheta;
