@@ -566,7 +566,7 @@ int RefinementCondition(MeshBlock *pmb){
   Real dis_topole2_r = std::fabs(pmb->pcoord->x2f(pmb->je) - PI);
   Real dis_topole2_min = std::min(dis_topole2_l, dis_topole2_r);
  
-  if ((dis_topole1_min<delta_theta_base) || (dis_topole2_min<delta_theta_base)) return 0; 
+  if ((dis_topole1_min<delta_theta_base) || (dis_topole2_min<delta_theta_base)) return -1; 
 
   if ((min_r_to_bh < dis_to_bh) || (min_r_to_inj < dis_to_inj)) return 1;
   if ((max_eps > dens_jump_refine) && (max_dens > dens_refine)) return 1;
