@@ -60,16 +60,15 @@ static Real rho_norm;
 static int force_rhd_timestep; //force radiation timestep (not implemented yet)
 Real user_dt;
 
-//numericla setup related
-//disk set up
-static int include_disk;
-static Real h_disk;
-static Real temp_disk_mid;
-static Real rho_disk_mid;
-static Real disk_scalar_frac;
-static int disk_grav_flag;
-static Real grav_disk; //disk gravity
-static Real z_disk_mid;
+//disk column setup related
+static int include_disk_col;
+static Real h_disk_col;
+static Real temp_disk_col_mid;
+static Real rho_disk_col_mid;
+static Real disk_col_scalar_frac;
+static int disk_col_grav_flag;
+static Real grav_disk_col; //disk column gravity
+static Real z_disk_col_mid;
 
 //opacity function and table
 std::string  opacity_file;
@@ -137,6 +136,18 @@ Real RadTimeStep(MeshBlock *pmb){
 
 int RefinementCondition(MeshBlock *pmb);
 
+//initial disk related
+namespace{
+  static int include_disk;
+  //similar to default disk.cpp initializetion, note the disk is initialized with vertically isothermla
+  Real gm0, r0, rho0, dslope, cs2_r0, cs2_slope; //rename its pslope, p_over_r
+  Real press_ratio; //ratio between gas and radiation pressure, only used for initialization
+  void GetCylCoord(Real &rad, Real &phi, Real &z_cyl, Real x, Real y, Real z);
+  Real DenProfileCyl(const Real rad, const Real phi, const Real z);
+  Real PoverR(const Real rad, const Real phi, const Real z);
+  Real VelPhiProfileCyl(const Real rad, const Real phi, const Real z);
+}
+
 //========================================================================================
 //! \fn void Mesh::InitUserMeshData(ParameterInput *pin)
 //  \brief Function to initialize problem-specific data in mesh class.  Can also be used
@@ -171,14 +182,15 @@ void Mesh::InitUserMeshData(ParameterInput *pin) {
   z_bh = pin->GetOrAddReal("problem", "z_bh", 0.0);
   r_excise = pin->GetOrAddReal("problem", "r_excise", 100.0);
 
-  include_disk = pin->GetOrAddInteger("problem", "include_disk", 0);
-  h_disk = pin->GetOrAddReal("problem", "h_disk", 1.0);
-  temp_disk_mid = pin->GetOrAddReal("problem", "temp_disk_mid", 0.0);
-  rho_disk_mid = pin->GetOrAddReal("problem", "rho_disk_mid", 0.0);
-  z_disk_mid = pin->GetOrAddReal("problem", "z_disk_mid", 0.0);
-  disk_grav_flag = pin->GetOrAddInteger("problem", "disk_grav_flag", 0);
-  grav_disk = pin->GetOrAddReal("problem", "grav_disk", 0.0);
-  disk_scalar_frac = pin->GetOrAddReal("problem", "disk_scalar_frac", 4.0); //number of scale heigh to paint disk scalar
+  //these are related to a column (or a slab) of disk
+  include_disk_col = pin->GetOrAddInteger("problem", "include_disk_col", 0);
+  h_disk_col = pin->GetOrAddReal("problem", "h_disk_col", 1.0);
+  temp_disk_col_mid = pin->GetOrAddReal("problem", "temp_disk_col_mid", 0.0);
+  rho_disk_col_mid = pin->GetOrAddReal("problem", "rho_disk_col_mid", 0.0);
+  z_disk_col_mid = pin->GetOrAddReal("problem", "z_disk_col_mid", 0.0);
+  disk_col_grav_flag = pin->GetOrAddInteger("problem", "disk_col_grav_flag", 0);
+  grav_disk_col = pin->GetOrAddReal("problem", "grav_disk_col", 0.0);
+  disk_col_scalar_frac = pin->GetOrAddReal("problem", "disk_col_scalar_frac", 4.0); //number of scale heigh to paint disk column scalar
 
   uniform_stream = pin->GetOrAddInteger("problem", "uniform_stream", 0);
   inj_inner_x1 = pin->GetOrAddInteger("problem", "inj_inner_x1", 0);
@@ -211,6 +223,30 @@ void Mesh::InitUserMeshData(ParameterInput *pin) {
   min_dens_thresh = pin->GetOrAddReal("problem", "min_dens_thresh", 1.0e-8);
   max_dis_to_inj_thresh = pin->GetOrAddReal("problem", "max_dis_to_inj_thresh", 1.0e2);
   min_dis_to_bh_thresh = pin->GetOrAddReal("problem", "min_dis_to_bh_thresh", 1.0e2);
+
+  //full disk params
+  include_disk = pin->GetOrAddInteger("problem", "include_disk", 0);
+
+  if (include_disk==1){
+    gm0 = GM_bh;
+    press_ratio = pin->GetOrAddReal("problem", "press_ratio", 1.0e-2);;
+    
+    // Get parameters for initial density and velocity
+    r0 = pin->GetOrAddReal("problem", "r0", 1.0);
+    rho0 = pin->GetOrAddReal("problem", "rho0", 1.0);
+    dslope = pin->GetOrAddReal("problem", "dslope", -0.5);
+    
+    // Get parameters of initial pressure and cooling parameters
+    if (NON_BAROTROPIC_EOS) {
+      cs2_r0 = pin->GetOrAddReal("problem", "cs2_r0", 0.0025);
+      cs2_slope = pin->GetOrAddReal("problem", "cs2_slope", 0.0);
+      //gamma_gas = pin->GetReal("hydro","gamma");
+    } else {
+      cs2_r0 = SQR(pin->GetReal("hydro","iso_sound_speed"));
+    }
+    //Real float_min = std::numeric_limits<float>::min();
+    //Omega0 = pin->GetOrAddReal("orbital_advection","Omega0",0.0);
+  }
   
   EnrollUserExplicitSourceFunction(Phi_BH_DiskGrav);
 
@@ -515,19 +551,19 @@ void MeshBlock::ProblemGenerator(ParameterInput *pin) {
 	Real x_now = pcoord->x1v(i);
 	Real y_now = pcoord->x2v(j);
 	Real z_now = pcoord->x3v(k);
-	Real dis_now = (y_now - z_disk_mid);
+	Real dis_now = (z_now - z_disk_col_mid);
 
 	Real dens_now = pin->GetReal("hydro", "dfloor");
 	Real pgas_now = pin->GetReal("hydro", "pfloor");
 
 	//add the disk if a disk is included
-	if (include_disk==1 && fabs(dis_now)<(disk_scalar_frac * h_disk)){
-	  dens_now = rho_disk_mid * exp(-SQR(dis_now)/SQR(h_disk)/2.0);
-	  pgas_now = dens_now * temp_disk_mid;
+	if (include_disk_col==1 && fabs(dis_now)<(disk_col_scalar_frac * h_disk_col)){
+	  dens_now = rho_disk_col_mid * exp(-SQR(dis_now)/SQR(h_disk_col)/2.0);
+	  pgas_now = dens_now * temp_disk_col_mid;
 	}
 	
 	Real d0 = 0.0; //paint the disk gas
-        d0 = fabs(dis_now) > disk_scalar_frac * h_disk ? d0 : 1.0;
+        d0 = fabs(dis_now) > disk_col_scalar_frac * h_disk_col ? d0 : 1.0;
 
 	dens_now = std::max(dens_now, d_amb);
 	pgas_now = std::max(pgas_now, p_amb);
@@ -544,11 +580,57 @@ void MeshBlock::ProblemGenerator(ParameterInput *pin) {
                                        + SQR(phydro->u(IM3,k,j,i)))/phydro->u(IDN,k,j,i);
 	}//end non barotropic
 
+
+	if (include_disk){
+	  
+	  //convert to cylindral coordinate
+	  Real rad, phi, z_cyl;
+	  GetCylCoord(rad, phi, z_cyl, x_now, y_now, z_now);
+	  Real cos_phi = cos(phi);
+	  Real sin_phi = sin(phi);
+
+	  Real dens_disk = DenProfileCyl(rad, phi, z_cyl);
+
+	  if (dens_disk > dfloor){
+
+	    Real vel_phi_disk = VelPhiProfileCyl(rad, phi, z_cyl);
+	    Real vel_x_disk = - vel_phi_disk * sin_phi;
+	    Real vel_y_disk = vel_phi_disk * cos_phi;
+	    
+	    phydro->u(IDN,k,j,i) = dens_disk;
+	    phydro->u(IM1,k,j,i) = dens_disk * vel_x_disk;
+	    phydro->u(IM2,k,j,i) = dens_disk * vel_y_disk;
+	    phydro->u(IM3,k,j,i) = 0.0;
+	    
+	    if (NON_BAROTROPIC_EOS){
+	      Real temp_disk = PoverR(rad, phi, z_cyl) * press_ratio;
+	      phydro->u(IEN,k,j,i) = temp_disk * phydro->u(IDN,k,j,i)/(gamma_gas - 1.0);
+	      phydro->u(IEN,k,j,i) += 0.5*(SQR(phydro->u(IM1,k,j,i))+SQR(phydro->u(IM2,k,j,i))
+					   + SQR(phydro->u(IM3,k,j,i)))/phydro->u(IDN,k,j,i);
+	    
+	    }
+	    
+	  }//end above dfloor
+	}//end include disk
+
 	if (NR_RADIATION_ENABLED || IM_RADIATION_ENABLED){
 
 	  //Real rho = rho_now;//phydro->w(IDN,k,j,i);
 	  Real temp_now = pgas_now / dens_now;
 	  //Real temp = temp_now;
+
+	  if (include_disk ==1 ){
+	    Real rad, phi, z_cyl;
+	    GetCylCoord(rad, phi, z_cyl, x_now, y_now, z_now);
+	    Real dens_disk = DenProfileCyl(rad, phi, z_cyl);
+
+	    if (dens_disk > dfloor){
+	      //Real trad4 = 3.0 * PoverR(rad, phi, z_cyl) * dens_disk * (1.0 - press_ratio) / pmb->pnrrad->prat;
+	      //Real trad = std::sqrt(std::sqrt(trad4));
+	      //temp_now = trad;
+	      temp_now = PoverR(rad, phi, z_cyl) * press_ratio;
+	    }//end above dfloor
+	  }
 
 	  Real rho_cgs = dens_now * rho_unit;
 	  Real temp_cgs = temp_now * temp_unit;
@@ -1205,3 +1287,47 @@ void combineopacity(const Real rho, const Real tgas, Real &kappa_ross, Real &kap
 }
 
 /* end utility functions */
+
+namespace {
+//----------------------------------------------------------------------------------------
+//! transform Cartesian to cylindrical coordinate
+void GetCylCoord(Real &rad, Real &phi, Real &z_cyl, Real x, Real y, Real z) {
+  rad = std::sqrt(SQR(x) + SQR(y));
+  phi = std::atan2(y, x);
+  z_cyl = z;
+}
+
+//----------------------------------------------------------------------------------------
+//! computes density in cylindrical coordinates
+
+Real DenProfileCyl(const Real rad, const Real phi, const Real z) {
+  Real den;
+  Real cs2 = cs2_r0;
+  if (NON_BAROTROPIC_EOS) cs2 = PoverR(rad, phi, z);
+  Real denmid = rho0 * std::pow(rad/r0,dslope);
+  Real dentem = denmid * std::exp(gm0/cs2 * (1./std::sqrt(SQR(rad)+SQR(z))-1./rad));
+  den = dentem;
+  return std::max(den, dfloor);
+}
+
+//----------------------------------------------------------------------------------------
+//! computes pressure/density in cylindrical coordinates
+
+Real PoverR(const Real rad, const Real phi, const Real z) {
+  Real poverr;
+  poverr = cs2_r0 * std::pow(rad/r0, cs2_slope);
+  return poverr;
+}
+
+//----------------------------------------------------------------------------------------
+//! computes rotational velocity in cylindrical coordinates
+
+Real VelPhiProfileCyl(const Real rad, const Real phi, const Real z) {
+  
+  Real cs2 = PoverR(rad, phi, z);
+  Real vel = (dslope + cs2_slope) * cs2/(gm0/rad) + (1.0 + cs2_slope)
+             - cs2_slope * rad/std::sqrt(rad*rad+z*z);
+  Real velphi = std::sqrt(gm0/rad)*std::sqrt(vel);// - rad*Omega0;
+  return velphi;
+}
+} // namespace
