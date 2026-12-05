@@ -113,11 +113,22 @@ void RadOuterX3(MeshBlock *pmb, Coordinates *pco, NRRadiation *prad,
         	Real time, Real dt, int is, int ie, int js, int je, int ks, int ke, int ngh);
 
 void StreamInjectInnerX1(MeshBlock *pmb, Coordinates *pco, AthenaArray<Real> &prim,FaceField &b,
-			 Real time, Real dt,
-			 int il, int iu, int jl, int ju, int kl, int ku, int ngh);
+			 Real time, Real dt, int il, int iu, int jl, int ju, int kl, int ku, int ngh);
+void DiskInnerX1(MeshBlock *pmb, Coordinates *pco, AthenaArray<Real> &prim,FaceField &b,
+		 Real time, Real dt, int il, int iu, int jl, int ju, int kl, int ku, int ngh);
 void RadInnerX1(MeshBlock *pmb, Coordinates *pco, NRRadiation *prad,
 	        const AthenaArray<Real> &w, FaceField &b, AthenaArray<Real> &ir,
         	Real time, Real dt, int is, int ie, int js, int je, int ks, int ke, int ngh);
+
+//user defined reflecting with optional velocity
+Real vx_bval_innerx3;
+Real vy_bval_innerx3;
+void ReflectingInnerX3(MeshBlock *pmb, Coordinates *pco, AthenaArray<Real> &prim,FaceField &b,
+		       Real time, Real dt,int il, int iu, int jl, int ju, int kl, int ku, int ngh);
+void RadReflectingInnerX3(MeshBlock *pmb, Coordinates *pco, NRRadiation *prad,
+			  const AthenaArray<Real> &w, FaceField &b, AthenaArray<Real> &ir,
+			  Real time, Real dt, int il, int iu, int jl, int ju, int kl, int ku, int ngh);
+void CopyIntensityInnerX3(Real *iri, Real *iro, int li, int lo, int n_ang);
 
 Real RadTimeStep(MeshBlock *pmb){
   // //leave the option to force radiation timestep
@@ -209,6 +220,9 @@ void Mesh::InitUserMeshData(ParameterInput *pin) {
 
   user_dt = pin->GetOrAddReal("problem", "user_dt", -1.0);
 
+  vx_bval_innerx3 = pin->GetOrAddReal("problem", "vx_bval_innerx3", 0.0);
+  vy_bval_innerx3 = pin->GetOrAddReal("problem", "vy_bval_innerx3", 0.0);
+
   //opacity
   kappa_es = pin->GetOrAddReal("problem", "kappa_es", 0.34);
   opacity_file = pin->GetOrAddString("problem", "opacity_file", "None");
@@ -278,10 +292,22 @@ void Mesh::InitUserMeshData(ParameterInput *pin) {
   }
 
   if (mesh_bcs[BoundaryFace::inner_x1] == GetBoundaryFlag("user")) {
-    if (inj_outer_x2==0 && inj_inner_x1==1)
-      EnrollUserBoundaryFunction(BoundaryFace::inner_x1, StreamInjectInnerX1);
+    if (inj_outer_x2==0){
+      if (inj_inner_x1==1){
+	EnrollUserBoundaryFunction(BoundaryFace::inner_x1, StreamInjectInnerX1);
+      }else if (include_disk==1){
+	EnrollUserBoundaryFunction(BoundaryFace::inner_x1, DiskInnerX1);
+      }
+    }//not outer x2 injection
   }
 
+  if (mesh_bcs[BoundaryFace::inner_x3] == GetBoundaryFlag("user")) {
+    EnrollUserBoundaryFunction(BoundaryFace::inner_x3, ReflectingInnerX3);
+    if (NR_RADIATION_ENABLED || IM_RADIATION_ENABLED){
+      EnrollUserRadBoundaryFunction(BoundaryFace::inner_x3, RadReflectingInnerX3);
+    }
+  }
+  
   if (NR_RADIATION_ENABLED || IM_RADIATION_ENABLED){
     //Enroll rad boundaries
     if (mesh_bcs[BoundaryFace::inner_x1] == GetBoundaryFlag("user")) {
@@ -318,8 +344,8 @@ void MeshBlock::InitUserMeshBlockData(ParameterInput *pin)
   if (blocksizex3 >1) blocksizex3 += 2*(NGHOST);
 
   
-  // AllocateRealUserMeshBlockDataField(1); 
-  //ruser_meshblock_data[0].NewAthenaArray(6,blocksizex3, blocksizex2, blocksizex1); //store external source
+  AllocateRealUserMeshBlockDataField(1); 
+  ruser_meshblock_data[0].NewAthenaArray(4,blocksizex3, blocksizex2, blocksizex1); //store external grav source
 
   //store fofc flag   //fofc?
   //AllocateIntUserMeshBlockDataField(1); 
@@ -332,11 +358,13 @@ void MeshBlock::InitUserMeshBlockData(ParameterInput *pin)
   Real x3_l = pcoord->x3f(ks);
   Real x3_u = pcoord->x3f(ke);
 
-  // AllocateUserOutputVariables(7);
-  // SetUserOutputVariableName(2, "GravSrc_m2_IM1");
-  // SetUserOutputVariableName(3, "GravSrc_m2_IM2");
-  // SetUserOutputVariableName(4, "GravSrc_m2_IM3");
-  // SetUserOutputVariableName(5, "GravSrc_m2_IEN");
+  AllocateUserOutputVariables(6);
+  SetUserOutputVariableName(0, "GravSrc_ax");
+  SetUserOutputVariableName(1, "GravSrc_ay");
+  SetUserOutputVariableName(2, "GravSrc_az");
+  SetUserOutputVariableName(3, "GravSrc_ke");
+  SetUserOutputVariableName(4, "dt");
+  SetUserOutputVariableName(5, "rho");
 
   //enroll opacity function here
   if (NR_RADIATION_ENABLED || IM_RADIATION_ENABLED){
@@ -515,23 +543,22 @@ void Mesh::UserWorkInLoop(){
 
 }
 
-// void MeshBlock::UserWorkBeforeOutput(ParameterInput *pin){
-//   for(int k=ks; k<=ke; k++){
-//     for(int j=js; j<=je; j++){
-//       for(int i=is; i<=ie; i++){
-//   	user_out_var(0,k,j,i) = ruser_meshblock_data[0](0,k,j,i);
-//    	user_out_var(1,k,j,i) = ruser_meshblock_data[0](1,k,j,i);
-//    	user_out_var(2,k,j,i) = ruser_meshblock_data[0](2,k,j,i);
-//    	user_out_var(3,k,j,i) = ruser_meshblock_data[0](3,k,j,i);
-//         user_out_var(4,k,j,i) = ruser_meshblock_data[0](4,k,j,i);
-//         user_out_var(5,k,j,i) = ruser_meshblock_data[0](5,k,j,i);
-//         user_out_var(6,k,j,i) = iuser_meshblock_data[0](0,k,j,i);
-//       }
-//      }
-//    }
+void MeshBlock::UserWorkBeforeOutput(ParameterInput *pin){
+  for(int k=ks; k<=ke; k++){
+    for(int j=js; j<=je; j++){
+      for(int i=is; i<=ie; i++){
+  	user_out_var(0,k,j,i) = ruser_meshblock_data[0](0,k,j,i);
+   	user_out_var(1,k,j,i) = ruser_meshblock_data[0](1,k,j,i);
+   	user_out_var(2,k,j,i) = ruser_meshblock_data[0](2,k,j,i);
+   	user_out_var(3,k,j,i) = ruser_meshblock_data[0](3,k,j,i);
+        user_out_var(4,k,j,i) = ruser_meshblock_data[0](4,k,j,i);
+        user_out_var(5,k,j,i) = ruser_meshblock_data[0](5,k,j,i);
+        //user_out_var(6,k,j,i) = iuser_meshblock_data[0](0,k,j,i);
+      }
+     }
+   }
 
-
-// }
+}
 
 //========================================================================================
 //! \fn void MeshBlock::ProblemGenerator(ParameterInput *pin)
@@ -737,8 +764,13 @@ void Phi_BH_DiskGrav(MeshBlock *pmb, const Real time, const Real dt, const Athen
 	cons(IM3,k,j,i) += dt * rho * az;
 	cons(IEN,k,j,i) = ie_now + ek_update;
 	
-	//}
-
+	//store the added source terms
+	pmb->ruser_meshblock_data[0](0,k,j,i) = ax;
+	pmb->ruser_meshblock_data[0](1,k,j,i) = ay;
+	pmb->ruser_meshblock_data[0](2,k,j,i) = az;
+	pmb->ruser_meshblock_data[0](3,k,j,i) = ek_update - ke_now;
+	pmb->ruser_meshblock_data[0](4,k,j,i) = dt;
+	pmb->ruser_meshblock_data[0](5,k,j,i) = rho;
       }
     }
   }
@@ -946,16 +978,84 @@ void StreamInjectInnerX1(MeshBlock *pmb, Coordinates *pco, AthenaArray<Real> &pr
 	    prim(IPR,k,j,il-i) = local_dens * temp_inj;
 	  }
 	}else{
-	  prim(IDN,k,j,il-i) = prim(IDN,k,j,il);
-	  prim(IVX,k,j,il-i) = std::min(0.0, prim(IVX,k,j,il));
-	  prim(IVY,k,j,il-i) = prim(IVY,k,j,il);
-	  prim(IVZ,k,j,il-i) = prim(IVZ,k,j,il);
-	  if (NON_BAROTROPIC_EOS){
-	    prim(IPR,k,j,il-i) = prim(IPR,k,j,il); 
+	  if (include_disk == false){
+	    //no disk, outflow
+	    prim(IDN,k,j,il-i) = prim(IDN,k,j,il);
+	    prim(IVX,k,j,il-i) = std::min(0.0, prim(IVX,k,j,il));
+	    prim(IVY,k,j,il-i) = prim(IVY,k,j,il);
+	    prim(IVZ,k,j,il-i) = prim(IVZ,k,j,il);
+	    if (NON_BAROTROPIC_EOS){
+	      prim(IPR,k,j,il-i) = prim(IPR,k,j,il); 
+	    }
+	  }else{
+	    //with disk, matching boundary rotation is important.
+	    //otherwise the shear with distort the density and pressure
+	    //quickly. currently still not the best solution.
+	    Real x_now = pco->x1v(i);
+	    Real y_now = pco->x2v(j);
+	    Real z_now = pco->x3v(k);
+	    //convert to cylindral coordinate
+	    Real rad, phi, z_cyl;
+	    GetCylCoord(rad, phi, z_cyl, x_now, y_now, z_now);
+	    Real cos_phi = cos(phi);
+	    Real sin_phi = sin(phi);
+
+	    Real vel_phi_disk = VelPhiProfileCyl(rad, phi, z_cyl);
+	    Real vel_x_disk = - vel_phi_disk * sin_phi;
+	    Real vel_y_disk = vel_phi_disk * cos_phi;
+
+	    //consider force disk density and temperature profiles too
+	    prim(IDN,k,j,il-i) = prim(IDN,k,j,il);
+	    prim(IVX,k,j,il-i) = vel_x_disk;
+	    prim(IVY,k,j,il-i) = vel_y_disk;
+	    prim(IVZ,k,j,il-i) = prim(IVZ,k,j,il);
+	    if (NON_BAROTROPIC_EOS){
+	      prim(IPR,k,j,il-i) = prim(IPR,k,j,il); 
+	    }
+	    
 	  }
 	  
 	}//r_inj_thresh
 	
+      }//i
+    }//j
+  }//k
+
+}
+
+void DiskInnerX1(MeshBlock *pmb, Coordinates *pco, AthenaArray<Real> &prim,FaceField &b,
+			 Real time, Real dt,
+			 int il, int iu, int jl, int ju, int kl, int ku, int ngh){
+
+  for (int k=kl; k<=ku; ++k) {
+    for (int j=jl; j<=ju; ++j) {
+      for (int i=1; i<=ngh; ++i) {
+	
+	//with disk, matching boundary rotation is important.
+	//otherwise the shear with distort the density and pressure
+	//quickly. currently still not the best solution.
+	Real x_now = pco->x1v(i);
+	Real y_now = pco->x2v(j);
+	Real z_now = pco->x3v(k);
+	//convert to cylindral coordinate
+	Real rad, phi, z_cyl;
+	GetCylCoord(rad, phi, z_cyl, x_now, y_now, z_now);
+	Real cos_phi = cos(phi);
+	Real sin_phi = sin(phi);
+	
+	Real vel_phi_disk = VelPhiProfileCyl(rad, phi, z_cyl);
+	Real vel_x_disk = - vel_phi_disk * sin_phi;
+	Real vel_y_disk = vel_phi_disk * cos_phi;
+	
+	//consider force disk density and temperature profiles too
+	prim(IDN,k,j,il-i) = prim(IDN,k,j,il);
+	prim(IVX,k,j,il-i) = vel_x_disk;
+	prim(IVY,k,j,il-i) = vel_y_disk;
+	prim(IVZ,k,j,il-i) = prim(IVZ,k,j,il);
+	if (NON_BAROTROPIC_EOS){
+	  prim(IPR,k,j,il-i) = prim(IPR,k,j,il); 
+	}
+
       }//i
     }//j
   }//k
@@ -985,6 +1085,77 @@ void RadInnerX1(MeshBlock *pmb, Coordinates *pco, NRRadiation *prad,
 
   return;
 
+}
+
+void ReflectingInnerX3(MeshBlock *pmb, Coordinates *pco, AthenaArray<Real> &prim,FaceField &b,
+		       Real time, Real dt,int il, int iu, int jl, int ju, int kl, int ku, int ngh){
+  
+  for (int k=1; k<=ngh; ++k) {
+    for (int j=jl; j<=ju; ++j) {
+#pragma omp simd
+      for (int i=il; i<=iu; ++i) {
+	prim(IDN, kl-k,j,i) = prim(IDN, kl+k-1,j,i);
+	if (vx_bval_innerx3==0){
+	  prim(IVX, kl-k,j,i) = prim(IVX, kl+k-1,j,i);
+	}else{
+	  prim(IVX, kl-k,j,i) = vx_bval_innerx3;
+	}
+
+	if (vy_bval_innerx3==0){
+	  prim(IVY, kl-k,j,i) = prim(IVY, kl+k-1,j,i);
+	}else{
+	  prim(IVY, kl-k,j,i) = vy_bval_innerx3;
+	}
+	
+	prim(IVZ, kl-k,j,i) = prim(IVZ, kl+k-1,j,i);
+	if (NON_BAROTROPIC_EOS){
+	  prim(IPR,kl-k,j,i) = prim(IPR, kl+k-1,j,i); 
+	}
+      }
+    }
+  }
+  
+  return;
+}
+
+void RadReflectingInnerX3(MeshBlock *pmb, Coordinates *pco, NRRadiation *prad,
+			  const AthenaArray<Real> &w, FaceField &b, AthenaArray<Real> &ir,
+			  Real time, Real dt, int il, int iu, int jl, int ju, int kl, int ku, int ngh){
+  // copy radiation variables into ghost zones,
+  // reflect rays along angles with opposite nx
+
+  const int& noct = pmb->pnrrad->noct;
+  int n_ang = pmb->pnrrad->nang/noct; // angles per octant
+  const int& nfreq = pmb->pnrrad->nfreq; // number of frequency bands
+
+  for (int k=1; k<=ngh; ++k) {
+    for (int j=jl; j<=ju; ++j) {
+      for (int i=il; i<=iu; ++i) {
+        for (int ifr=0; ifr<nfreq; ++ifr) {
+          AthenaArray<double> &var = ir;
+          Real *iri = &var(kl+k-1,j,i,ifr*pmb->pnrrad->nang);
+          Real *iro = &var(kl-k,j,i, ifr*pmb->pnrrad->nang);
+          CopyIntensityInnerX3(iri, iro, 0, 4, n_ang);
+          CopyIntensityInnerX3(iri, iro, 1, 5, n_ang);
+          CopyIntensityInnerX3(iri, iro, 2, 6, n_ang);
+          CopyIntensityInnerX3(iri, iro, 3, 7, n_ang);
+        }
+      }
+    }
+  }
+  return;
+
+}
+
+// Temporary function to copy intensity
+void CopyIntensityInnerX3(Real *iri, Real *iro, int li, int lo, int n_ang) {
+  // here ir is only intensity for each cell and each frequency band
+  for (int n=0; n<n_ang; ++n) {
+    int angi = li * n_ang + n;
+    int ango = lo * n_ang + n;
+    iro[angi] = iri[ango];
+    iro[ango] = iri[angi];
+  }
 }
 
 /* utility functions */
