@@ -120,6 +120,12 @@ void RadInnerX1(MeshBlock *pmb, Coordinates *pco, NRRadiation *prad,
 	        const AthenaArray<Real> &w, FaceField &b, AthenaArray<Real> &ir,
         	Real time, Real dt, int is, int ie, int js, int je, int ks, int ke, int ngh);
 
+void DiskOuterX1(MeshBlock *pmb, Coordinates *pco, AthenaArray<Real> &prim,FaceField &b,
+		 Real time, Real dt, int il, int iu, int jl, int ju, int kl, int ku, int ngh);
+void RadOuterX1(MeshBlock *pmb, Coordinates *pco, NRRadiation *prad,
+	        const AthenaArray<Real> &w, FaceField &b, AthenaArray<Real> &ir,
+        	Real time, Real dt, int is, int ie, int js, int je, int ks, int ke, int ngh);
+
 //user defined reflecting with optional velocity
 Real vx_bval_innerx3;
 Real vy_bval_innerx3;
@@ -270,27 +276,8 @@ void Mesh::InitUserMeshData(ParameterInput *pin) {
 
 
   // enroll user-defined boundary condition
-  if (mesh_bcs[BoundaryFace::outer_x2] == GetBoundaryFlag("user")) {
-    if (inj_outer_x2==1 && inj_inner_x1==0)
-      EnrollUserBoundaryFunction(BoundaryFace::outer_x2, StreamInjectOuterX2);
-  }
-  if (mesh_bcs[BoundaryFace::outer_x3] == GetBoundaryFlag("user")) {
-    if (inj_outer_x2==0 && inj_inner_x1==0)
-      EnrollUserBoundaryFunction(BoundaryFace::outer_x3, StreamInjectOuterX3);
-  }
 
-  if (NR_RADIATION_ENABLED || IM_RADIATION_ENABLED){
-    //Enroll rad boundaries
-    if (mesh_bcs[BoundaryFace::outer_x2] == GetBoundaryFlag("user")) {
-      if (inj_outer_x2==1 && inj_inner_x1==0)
-	EnrollUserRadBoundaryFunction(BoundaryFace::outer_x2, RadOuterX2);
-    }
-    if (mesh_bcs[BoundaryFace::outer_x3] == GetBoundaryFlag("user")) {
-      if (inj_outer_x2==0 && inj_inner_x1==0)
-	EnrollUserRadBoundaryFunction(BoundaryFace::outer_x3, RadOuterX3);
-    }
-  }
-
+  //inner x1, with gravity, injected from left, or disk
   if (mesh_bcs[BoundaryFace::inner_x1] == GetBoundaryFlag("user")) {
     if (inj_outer_x2==0){
       if (inj_inner_x1==1){
@@ -299,22 +286,42 @@ void Mesh::InitUserMeshData(ParameterInput *pin) {
 	EnrollUserBoundaryFunction(BoundaryFace::inner_x1, DiskInnerX1);
       }
     }//not outer x2 injection
+    
+    if (NR_RADIATION_ENABLED || IM_RADIATION_ENABLED)
+      EnrollUserRadBoundaryFunction(BoundaryFace::inner_x1, RadInnerX1);
+  }
+  
+  //outer x1, with disk, 
+  if (mesh_bcs[BoundaryFace::outer_x1] == GetBoundaryFlag("user") && include_disk==1) {
+    EnrollUserBoundaryFunction(BoundaryFace::outer_x1, DiskOuterX1);
+    if (NR_RADIATION_ENABLED || IM_RADIATION_ENABLED)
+      EnrollUserRadBoundaryFunction(BoundaryFace::outer_x1, RadOuterX1);
   }
 
+  //inner x3, reflecting 
   if (mesh_bcs[BoundaryFace::inner_x3] == GetBoundaryFlag("user")) {
     EnrollUserBoundaryFunction(BoundaryFace::inner_x3, ReflectingInnerX3);
     if (NR_RADIATION_ENABLED || IM_RADIATION_ENABLED){
       EnrollUserRadBoundaryFunction(BoundaryFace::inner_x3, RadReflectingInnerX3);
     }
   }
-  
-  if (NR_RADIATION_ENABLED || IM_RADIATION_ENABLED){
-    //Enroll rad boundaries
-    if (mesh_bcs[BoundaryFace::inner_x1] == GetBoundaryFlag("user")) {
-      if (inj_outer_x2==0 && inj_inner_x1==1)
-	EnrollUserRadBoundaryFunction(BoundaryFace::inner_x1, RadInnerX1);
-    }
+
+  //outer x3, no gravity, inject from top
+  if (mesh_bcs[BoundaryFace::outer_x3] == GetBoundaryFlag("user")) {
+    if (inj_outer_x2==0 && inj_inner_x1==0)
+      EnrollUserBoundaryFunction(BoundaryFace::outer_x3, StreamInjectOuterX3);
+    if (NR_RADIATION_ENABLED || IM_RADIATION_ENABLED)
+      EnrollUserRadBoundaryFunction(BoundaryFace::outer_x3, RadOuterX3);
   }
+
+  //outer x2, not used
+  if (mesh_bcs[BoundaryFace::outer_x2] == GetBoundaryFlag("user")) {
+    if (inj_outer_x2==1 && inj_inner_x1==0)
+      EnrollUserBoundaryFunction(BoundaryFace::outer_x2, StreamInjectOuterX2);
+    if (NR_RADIATION_ENABLED || IM_RADIATION_ENABLED)
+      EnrollUserRadBoundaryFunction(BoundaryFace::outer_x2, RadOuterX2);
+  }
+  
   
   //load talbe 
   if (NR_RADIATION_ENABLED || IM_RADIATION_ENABLED){
@@ -1078,6 +1085,70 @@ void RadInnerX1(MeshBlock *pmb, Coordinates *pco, NRRadiation *prad,
       int ang=ifr*nang+n;
       //simple copy
       ir(k,j,is-i,ang) = ir(k,j,is,ang);
+
+    }// end n
+  }// end ifr
+  }}}
+
+  return;
+
+}
+
+void DiskOuterX1(MeshBlock *pmb, Coordinates *pco, AthenaArray<Real> &prim,FaceField &b,
+			 Real time, Real dt,
+			 int il, int iu, int jl, int ju, int kl, int ku, int ngh){
+
+  for (int k=kl; k<=ku; ++k) {
+    for (int j=jl; j<=ju; ++j) {
+      for (int i=1; i<=ngh; ++i) {
+	
+	//with disk, matching boundary rotation is important.
+	//otherwise the shear with distort the density and pressure
+	//quickly. currently still not the best solution.
+	Real x_now = pco->x1v(i);
+	Real y_now = pco->x2v(j);
+	Real z_now = pco->x3v(k);
+	//convert to cylindral coordinate
+	Real rad, phi, z_cyl;
+	GetCylCoord(rad, phi, z_cyl, x_now, y_now, z_now);
+	Real cos_phi = cos(phi);
+	Real sin_phi = sin(phi);
+	
+	Real vel_phi_disk = VelPhiProfileCyl(rad, phi, z_cyl);
+	Real vel_x_disk = - vel_phi_disk * sin_phi;
+	Real vel_y_disk = vel_phi_disk * cos_phi;
+	
+	//consider force disk density and temperature profiles too
+	prim(IDN,k,j,iu+i) = prim(IDN,k,j,iu);
+	prim(IVX,k,j,iu+i) = vel_x_disk;
+	prim(IVY,k,j,iu+i) = vel_y_disk;
+	prim(IVZ,k,j,iu+i) = prim(IVZ,k,j,iu);
+	if (NON_BAROTROPIC_EOS){
+	  prim(IPR,k,j,iu+i) = prim(IPR,k,j,iu); 
+	}
+
+      }//i
+    }//j
+  }//k
+
+}
+
+
+void RadOuterX1(MeshBlock *pmb, Coordinates *pco, NRRadiation *prad,
+	        const AthenaArray<Real> &w, FaceField &b, AthenaArray<Real> &ir,
+        	Real time, Real dt, int is, int ie, int js, int je, int ks, int ke, int ngh){
+
+  int &nang = prad->nang; // angles per octant
+  int &nfreq = prad->nfreq; // number of frequency bands
+
+  for (int k=ks; k<=ke; ++k) {
+  for (int j=js; j<=je; ++j) {
+  for (int i=1; i<=ngh; ++i) {
+  for (int ifr=0; ifr<nfreq; ++ifr){
+    for(int n=0; n<nang; ++n){
+      int ang=ifr*nang+n;
+      //simple copy
+      ir(k,j,ie+i,ang) = ir(k,j,ie,ang);
 
     }// end n
   }// end ifr
