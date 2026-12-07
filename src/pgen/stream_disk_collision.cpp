@@ -246,27 +246,25 @@ void Mesh::InitUserMeshData(ParameterInput *pin) {
 
   //full disk params
   include_disk = pin->GetOrAddInteger("problem", "include_disk", 0);
-
-  if (include_disk==1){
-    gm0 = GM_bh;
-    press_ratio = pin->GetOrAddReal("problem", "press_ratio", 1.0e-2);;
-    
-    // Get parameters for initial density and velocity
-    r0 = pin->GetOrAddReal("problem", "r0", 1.0);
-    rho0 = pin->GetOrAddReal("problem", "rho0", 1.0);
-    dslope = pin->GetOrAddReal("problem", "dslope", -0.5);
-    
-    // Get parameters of initial pressure and cooling parameters
-    if (NON_BAROTROPIC_EOS) {
-      cs2_r0 = pin->GetOrAddReal("problem", "cs2_r0", 0.0025);
-      cs2_slope = pin->GetOrAddReal("problem", "cs2_slope", 0.0);
-      //gamma_gas = pin->GetReal("hydro","gamma");
-    } else {
-      cs2_r0 = SQR(pin->GetReal("hydro","iso_sound_speed"));
-    }
-    //Real float_min = std::numeric_limits<float>::min();
-    //Omega0 = pin->GetOrAddReal("orbital_advection","Omega0",0.0);
+  
+  gm0 = GM_bh;
+  press_ratio = pin->GetOrAddReal("problem", "press_ratio", 1.0e-2);;
+  
+  // Get parameters for initial density and velocity
+  r0 = pin->GetOrAddReal("problem", "r0", 1.0);
+  rho0 = pin->GetOrAddReal("problem", "rho0", 1.0);
+  dslope = pin->GetOrAddReal("problem", "dslope", -0.5);
+  
+  // Get parameters of initial pressure and cooling parameters
+  if (NON_BAROTROPIC_EOS) {
+    cs2_r0 = pin->GetOrAddReal("problem", "cs2_r0", 0.0025);
+    cs2_slope = pin->GetOrAddReal("problem", "cs2_slope", 0.0);
+    //gamma_gas = pin->GetReal("hydro","gamma");
+  } else {
+    cs2_r0 = SQR(pin->GetReal("hydro","iso_sound_speed"));
   }
+  //Real float_min = std::numeric_limits<float>::min();
+  //Omega0 = pin->GetOrAddReal("orbital_advection","Omega0",0.0);
   
   EnrollUserExplicitSourceFunction(Phi_BH_DiskGrav);
 
@@ -381,7 +379,7 @@ void MeshBlock::InitUserMeshBlockData(ParameterInput *pin)
       }else if (opacity_type=="freefree"){
 	pnrrad->EnrollOpacityFunction(FreeFreeOpacity);
       }
-      if (Globals::my_rank==0)
+      if (Globals::my_rank==0 && gid==0)
 	std::cout<<"Using Opacity Type:"<<opacity_type<<std::endl;
 	
     }//otherwise  multigroup
@@ -648,11 +646,10 @@ void MeshBlock::ProblemGenerator(ParameterInput *pin) {
 	}//end include disk
 
 	if (NR_RADIATION_ENABLED || IM_RADIATION_ENABLED){
-
-	  //Real rho = rho_now;//phydro->w(IDN,k,j,i);
-	  Real temp_now = pgas_now / dens_now;
-	  //Real temp = temp_now;
 	  
+	  Real temp_now = pgas_now / dens_now;
+
+	  //when including disk, use disk temperature profile
 	  if (include_disk ==1 ){
 	    Real rad, phi, z_cyl;
 	    GetCylCoord(rad, phi, z_cyl, x_now, y_now, z_now);
@@ -662,8 +659,17 @@ void MeshBlock::ProblemGenerator(ParameterInput *pin) {
 	      //Real trad4 = 3.0 * PoverR(rad, phi, z_cyl) * dens_disk * (1.0 - press_ratio) / pmb->pnrrad->prat;
 	      //Real trad = std::sqrt(std::sqrt(trad4));
 	      //temp_now = trad;
-	      temp_now = PoverR(rad, phi, z_cyl) * press_ratio;
+	      Real temp_disk = PoverR(rad, phi, z_cyl) * press_ratio;
+	      temp_now = temp_disk;
 	    }//end above dfloor
+	  }
+
+	  //when includin gdisk column, use assumption of gas and radiation in equilibrium at mid plane
+	  if (include_disk_col==1 && fabs(dis_now)<(disk_col_scalar_frac * h_disk_col)){
+	    Real prad_eq = (1.0/press_ratio -1.0) * pgas_now / pnrrad->prat;
+	    Real trad4 = 3.0 * prad_eq;
+	    temp_now = std::sqrt(std::sqrt(trad4));
+	    //printf("press_ratio:%g, prad_eq:%g, temp_now: %g\n", press_ratio, prad_eq, temp_now);
 	  }
 
 	  Real rho_cgs = dens_now * rho_unit;
