@@ -67,7 +67,7 @@ static Real temp_disk_col_mid;
 static Real rho_disk_col_mid;
 static Real disk_col_scalar_frac;
 static int disk_col_grav_flag;
-static Real grav_disk_col; //disk column gravity
+static Real grav_disk_col; //disk column gravity, didn't implement yet
 static Real z_disk_col_mid;
 
 //opacity function and table
@@ -652,7 +652,7 @@ void MeshBlock::ProblemGenerator(ParameterInput *pin) {
 	  //Real rho = rho_now;//phydro->w(IDN,k,j,i);
 	  Real temp_now = pgas_now / dens_now;
 	  //Real temp = temp_now;
-
+	  
 	  if (include_disk ==1 ){
 	    Real rad, phi, z_cyl;
 	    GetCylCoord(rad, phi, z_cyl, x_now, y_now, z_now);
@@ -724,14 +724,60 @@ void MeshBlock::ProblemGenerator(ParameterInput *pin) {
 
 void Phi_BH_DiskGrav(MeshBlock *pmb, const Real time, const Real dt, const AthenaArray<Real> &prim, const AthenaArray<Real> &prim_scalar, const AthenaArray<Real> &bcc, AthenaArray<Real> &cons, AthenaArray<Real> &cons_scalar){
 
-  //Newtonian graivity
-  if (bh_grav_flag==0)
+  //no gravity term added
+  if (bh_grav_flag==0 && disk_col_grav_flag==0)
     return;
+
+  if (bh_grav_flag==1 && disk_col_grav_flag==1){
+    std::cout<<"Cannot have bh_grav_flag="<<bh_grav_flag<<" and disk_col_grav_flag="<<disk_col_grav_flag<<std::endl;
+    std::cout<<"Skipped source term function!!"<<std::endl;
+    return;
+  }
   
+  if (disk_col_grav_flag!=0){
+    for (int k=pmb->ks; k<=pmb->ke; k++) {
+      for (int j=pmb->js; j<=pmb->je; j++) {
+	for (int i=pmb->is; i<=pmb->ie; i++) {
+	  Real rho = prim(IDN,k,j,i);
+
+	  Real x = pmb->pcoord->x1v(i);
+	  Real y = pmb->pcoord->x2v(j);
+	  Real z = pmb->pcoord->x3v(k);
+
+	  Real az = -grav_disk_col * (z - z_disk_col_mid);
+	  
+	  //force conserving internal energy
+	  //current internal energy , not adapt to generalized EoS
+	  Real etot_now = cons(IEN,k,j,i);
+	  Real ke_now = 0.5*(1.0/cons(IDN,k,j,i))*(SQR(cons(IM1,k,j,i)) + SQR(cons(IM2,k,j,i)) + SQR(cons(IM3,k,j,i)));
+	  Real ie_now = etot_now - ke_now;
+
+	  Real im1 = cons(IM1,k,j,i);
+	  Real im2 = cons(IM2,k,j,i);
+	  Real im3_update = cons(IM3,k,j,i) + dt * rho * az;
+
+	  Real ek_update = 0.5*(1.0/cons(IDN,k,j,i))*(SQR(im1) + SQR(im2) + SQR(im3_update));
+	
+	  cons(IM3,k,j,i) = im3_update;
+	  cons(IEN,k,j,i) = ie_now + ek_update;
+
+	  pmb->ruser_meshblock_data[0](0,k,j,i) = 0.0;
+	  pmb->ruser_meshblock_data[0](1,k,j,i) = 0.0;
+	  pmb->ruser_meshblock_data[0](2,k,j,i) = az;
+	  pmb->ruser_meshblock_data[0](3,k,j,i) = ek_update - ke_now;
+	  pmb->ruser_meshblock_data[0](4,k,j,i) = dt;
+	  pmb->ruser_meshblock_data[0](5,k,j,i) = rho;
+	  
+	}
+      }
+    }
+  }//disk_col_grav_flag
+
+  if (bh_grav_flag!=0){
   for (int k=pmb->ks; k<=pmb->ke; k++) {
     for (int j=pmb->js; j<=pmb->je; j++) {
       for (int i=pmb->is; i<=pmb->ie; i++) {
-        Real rho = prim(IDN,k,j,i);
+	Real rho = prim(IDN,k,j,i);
 
 	Real x = pmb->pcoord->x1v(i);
 	Real y = pmb->pcoord->x2v(j);
@@ -782,6 +828,7 @@ void Phi_BH_DiskGrav(MeshBlock *pmb, const Real time, const Real dt, const Athen
     }
   }
 
+  }//bh_grav_flag
 }
 
 
