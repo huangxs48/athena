@@ -1090,12 +1090,12 @@ void DiskInnerX1(MeshBlock *pmb, Coordinates *pco, AthenaArray<Real> &prim,FaceF
 	//with disk, matching boundary rotation is important.
 	//otherwise the shear with distort the density and pressure
 	//quickly. currently still not the best solution.
-	Real x_now = pco->x1v(i);
-	Real y_now = pco->x2v(j);
-	Real z_now = pco->x3v(k);
+	Real x1_now = pco->x1v(i);
+	Real x2_now = pco->x2v(j);
+	Real x3_now = pco->x3v(k);
 	//convert to cylindral coordinate
 	Real rad, phi, z_cyl;
-	GetCylCoord(rad, phi, z_cyl, x_now, y_now, z_now);
+	GetCylCoord(rad, phi, z_cyl, x1_now, x2_now, x3_now);
 	Real cos_phi = cos(phi);
 	Real sin_phi = sin(phi);
 	
@@ -1103,11 +1103,11 @@ void DiskInnerX1(MeshBlock *pmb, Coordinates *pco, AthenaArray<Real> &prim,FaceF
 	
 	//consider force disk density and temperature profiles too
 	prim(IDN,k,j,il-i) = prim(IDN,k,j,il);
-	prim(IVX,k,j,il-i) = prim(IVX,k,j,il);
+	prim(IVX,k,j,il-i) = std::min(prim(IVX,k,j,il), 0.0);
 	prim(IVY,k,j,il-i) = vel_phi_disk;
 	prim(IVZ,k,j,il-i) = prim(IVZ,k,j,il);
 	if (NON_BAROTROPIC_EOS){
-	  prim(IPR,k,j,il-i) = prim(IPR,k,j,il); 
+	  prim(IPR,k,j,il-i) = PoverR(rad, phi, z_cyl) * prim(IDN,k,j,il-i); //prim(IPR,k,j,il); 
 	}
 
       }//i
