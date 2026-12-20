@@ -350,7 +350,7 @@ void MeshBlock::InitUserMeshBlockData(ParameterInput *pin)
 
   
   AllocateRealUserMeshBlockDataField(1); 
-  ruser_meshblock_data[0].NewAthenaArray(4,blocksizex3, blocksizex2, blocksizex1); //store external grav source
+  ruser_meshblock_data[0].NewAthenaArray(6,blocksizex3, blocksizex2, blocksizex1); //store external grav source
 
   //store fofc flag   //fofc?
   //AllocateIntUserMeshBlockDataField(1); 
@@ -1062,7 +1062,7 @@ void StreamInjectInnerX1(MeshBlock *pmb, Coordinates *pco, AthenaArray<Real> &pr
 
 	    //consider force disk density and temperature profiles too
 	    prim(IDN,k,j,il-i) = prim(IDN,k,j,il);
-	    prim(IVX,k,j,il-i) = prim(IDN,k,j,il);
+	    prim(IVX,k,j,il-i) = prim(IVX,k,j,il);
 	    prim(IVY,k,j,il-i) = vel_phi_disk;
 	    prim(IVZ,k,j,il-i) = prim(IVZ,k,j,il);
 	    if (NON_BAROTROPIC_EOS){
@@ -1165,7 +1165,7 @@ void DiskOuterX1(MeshBlock *pmb, Coordinates *pco, AthenaArray<Real> &prim,FaceF
 	
 	//consider force disk density and temperature profiles too
 	prim(IDN,k,j,iu+i) = prim(IDN,k,j,iu);
-	prim(IVX,k,j,iu+i) = prim(IDN,k,j,iu);
+	prim(IVX,k,j,iu+i) = prim(IVX,k,j,iu);
 	prim(IVY,k,j,iu+i) = vel_phi_disk;
 	prim(IVZ,k,j,iu+i) = prim(IVZ,k,j,iu);
 	if (NON_BAROTROPIC_EOS){
