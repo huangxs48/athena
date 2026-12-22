@@ -1112,7 +1112,7 @@ void DiskInnerX1(MeshBlock *pmb, Coordinates *pco, AthenaArray<Real> &prim,FaceF
 	prim(IDN,k,j,il-i) = prim(IDN,k,j,il);
 	prim(IVX,k,j,il-i) = std::min(prim(IVX,k,j,il), 0.0);
 
-	if (dens_local >= bval_match_dfloor_multipy * dfloor){
+	if (dens_local >= bval_match_dfloor_multipy * d_amb){
 	  prim(IVY,k,j,il-i) = vel_phi_disk;
 	}else{
 	  prim(IVY,k,j,il-i) = prim(IVY,k,j,il);
@@ -1121,8 +1121,10 @@ void DiskInnerX1(MeshBlock *pmb, Coordinates *pco, AthenaArray<Real> &prim,FaceF
 	prim(IVZ,k,j,il-i) = prim(IVZ,k,j,il);
 	if (NON_BAROTROPIC_EOS){
 	  if (bval_press_match_flag==1){
-	    if (dens_local >= bval_match_dfloor_multipy * dfloor){
+	    if (dens_local >= bval_match_dfloor_multipy * d_amb){
 	      prim(IPR,k,j,il-i) = PoverR(rad, phi, z_cyl) * prim(IDN,k,j,il-i); //prim(IPR,k,j,il); 
+	    }else{
+	      prim(IPR,k,j,il-i) = prim(IPR,k,j,il);
 	    }
 	  }else{
 	    prim(IPR,k,j,il-i) = prim(IPR,k,j,il);
@@ -1186,8 +1188,8 @@ void DiskOuterX1(MeshBlock *pmb, Coordinates *pco, AthenaArray<Real> &prim,FaceF
 
 	//consider force disk density and temperature profiles too
 	prim(IDN,k,j,iu+i) = prim(IDN,k,j,iu);
-	prim(IVX,k,j,iu+i) = std::max(prim(IVX,k,j,il), 0.0);
-	if (dens_local >= bval_match_dfloor_multipy * dfloor){
+	prim(IVX,k,j,iu+i) = std::max(prim(IVX,k,j,iu), 0.0);
+	if (dens_local >= bval_match_dfloor_multipy * d_amb){
 	  prim(IVY,k,j,iu+i) = vel_phi_disk;
 	}else{
 	  prim(IVY,k,j,iu+i) = prim(IVY,k,j,iu);
@@ -1195,10 +1197,10 @@ void DiskOuterX1(MeshBlock *pmb, Coordinates *pco, AthenaArray<Real> &prim,FaceF
 	prim(IVZ,k,j,iu+i) = prim(IVZ,k,j,iu);
 	if (NON_BAROTROPIC_EOS){
           if (bval_press_match_flag==1){
-            if (dens_local >= bval_match_dfloor_multipy * dfloor){
+            if (dens_local >= bval_match_dfloor_multipy * d_amb){
                 prim(IPR,k,j,iu+i) = PoverR(rad, phi, z_cyl) * prim(IDN,k,j,iu+i); //prim(IPR,k,j,il); 
 	    }else{
-	        prim(IPR,k,j,iu+i) = prim(IPR,k,j,iu+i);
+	        prim(IPR,k,j,iu+i) = prim(IPR,k,j,iu);
 	    }
           }else{
 	    prim(IPR,k,j,iu+i) = prim(IPR,k,j,iu); 
