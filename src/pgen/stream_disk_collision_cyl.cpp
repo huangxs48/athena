@@ -37,6 +37,7 @@
 #include "../parameter_input.hpp"
 #include "../scalars/scalars.hpp"
 #include "../units/units.hpp"
+#include "../utils/utils.hpp"
 
 static Real temp_unit, l_unit, rho_unit;
 static Real vel_unit, time_unit; //derived units
@@ -162,9 +163,10 @@ namespace{
   void GetCylCoord(Real &rad, Real &phi, Real &z_cyl, Real x, Real y, Real z);
   Real DenProfileCyl(const Real rad, const Real phi, const Real z);
   Real PoverR(const Real rad, const Real phi, const Real z);
-  int bval_press_match_flag;
-  Real bval_match_dfloor_multipy;
+  int bval_press_match_flag; //flag that uses pressure profile to set boundary pressure 
+  Real bval_match_dfloor_multipy; //only apply keplerian velocity for gas above this value
   Real VelPhiProfileCyl(const Real rad, const Real phi, const Real z);
+  int solve_init_eq_temp; //during initialization, solve t_gas=t_rad that makes total pressure supports disk
 }
 
 //========================================================================================
@@ -253,6 +255,7 @@ void Mesh::InitUserMeshData(ParameterInput *pin) {
   press_ratio = pin->GetOrAddReal("problem", "press_ratio", 1.0e-2);
   bval_press_match_flag = pin->GetOrAddInteger("problem", "bval_press_match_flag", 0);
   bval_match_dfloor_multipy = pin->GetOrAddReal("problem", "bval_match_dfloor_multipy", 1.0);
+  solve_init_eq_temp = pin->GetOrAddInteger("problem", "solve_init_eq_temp", 0);
 
   // Get parameters for initial density and velocity
   r0 = pin->GetOrAddReal("problem", "r0", 1.0);
@@ -617,6 +620,7 @@ void MeshBlock::ProblemGenerator(ParameterInput *pin) {
 	}//end non barotropic
 
 
+	Real temp_disk, trad_disk;
 	if (include_disk){
 	  
 	  //convert to cylindral coordinate
@@ -627,7 +631,25 @@ void MeshBlock::ProblemGenerator(ParameterInput *pin) {
 
 	  Real dens_disk = DenProfileCyl(rad, phi, z_cyl);
 
-	  if (dens_disk > dfloor){
+	  //set radiation and gas temperature
+	  //using total pressure and initial gas temperature
+	  temp_disk = PoverR(rad, phi, z_cyl) * press_ratio;
+	  Real trad4 = 3.0 * PoverR(rad, phi, z_cyl) * dens_disk * (1.0 - press_ratio) / pnrrad->prat;
+	  trad_disk = std::sqrt(std::sqrt(trad4));
+
+	  if (solve_init_eq_temp == 1){
+	    Real temp_eq;
+	    Real dens_disk_ = std::max(dens_disk, d_amb);
+	    Real coef4_ = pnrrad->prat / 3.0 / dens_disk_;
+	    Real const_ = -PoverR(rad, phi, z_cyl);
+	    int bad_cell_flag = FouthPolyRoot(coef4_, const_, temp_eq);
+	    if (bad_cell_flag != -1 && !std::isnan(temp_eq)){
+	      temp_disk = temp_eq;
+	      trad_disk = temp_eq;
+	    }
+	  }
+
+	  if (dens_disk > d_amb){
 
 	    Real vel_phi_disk = VelPhiProfileCyl(rad, phi, z_cyl);
 
@@ -637,7 +659,6 @@ void MeshBlock::ProblemGenerator(ParameterInput *pin) {
 	    phydro->u(IM3,k,j,i) = 0.0;
 	    
 	    if (NON_BAROTROPIC_EOS){
-	      Real temp_disk = PoverR(rad, phi, z_cyl) * press_ratio;
 	      phydro->u(IEN,k,j,i) = temp_disk * phydro->u(IDN,k,j,i)/(gamma_gas - 1.0);
 	      phydro->u(IEN,k,j,i) += 0.5*(SQR(phydro->u(IM1,k,j,i))+SQR(phydro->u(IM2,k,j,i))
 					   + SQR(phydro->u(IM3,k,j,i)))/phydro->u(IDN,k,j,i);
@@ -657,12 +678,10 @@ void MeshBlock::ProblemGenerator(ParameterInput *pin) {
 	    GetCylCoord(rad, phi, z_cyl, x_now, y_now, z_now);
 	    Real dens_disk = DenProfileCyl(rad, phi, z_cyl);
 
-	    if (dens_disk > dfloor){
-	      //Real trad4 = 3.0 * PoverR(rad, phi, z_cyl) * dens_disk * (1.0 - press_ratio) / pmb->pnrrad->prat;
-	      //Real trad = std::sqrt(std::sqrt(trad4));
-	      //temp_now = trad;
-	      Real temp_disk = PoverR(rad, phi, z_cyl) * press_ratio;
-	      temp_now = temp_disk;
+	    if (dens_disk > d_amb){
+	      temp_now = trad_disk;
+	      //Real temp_disk = PoverR(rad, phi, z_cyl) * press_ratio;
+	      //temp_now = temp_disk;
 	    }//end above dfloor
 	  }
 
