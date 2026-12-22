@@ -162,6 +162,7 @@ namespace{
   void GetCylCoord(Real &rad, Real &phi, Real &z_cyl, Real x, Real y, Real z);
   Real DenProfileCyl(const Real rad, const Real phi, const Real z);
   Real PoverR(const Real rad, const Real phi, const Real z);
+  int bval_press_match_flag;
   Real VelPhiProfileCyl(const Real rad, const Real phi, const Real z);
 }
 
@@ -248,8 +249,9 @@ void Mesh::InitUserMeshData(ParameterInput *pin) {
   include_disk = pin->GetOrAddInteger("problem", "include_disk", 0);
   
   gm0 = GM_bh;
-  press_ratio = pin->GetOrAddReal("problem", "press_ratio", 1.0e-2);;
-  
+  press_ratio = pin->GetOrAddReal("problem", "press_ratio", 1.0e-2);
+  bval_press_match_flag = pin->GetOrAddInteger("problem", "bval_press_match_flag", 0);
+
   // Get parameters for initial density and velocity
   r0 = pin->GetOrAddReal("problem", "r0", 1.0);
   rho0 = pin->GetOrAddReal("problem", "rho0", 1.0);
@@ -1107,7 +1109,11 @@ void DiskInnerX1(MeshBlock *pmb, Coordinates *pco, AthenaArray<Real> &prim,FaceF
 	prim(IVY,k,j,il-i) = vel_phi_disk;
 	prim(IVZ,k,j,il-i) = prim(IVZ,k,j,il);
 	if (NON_BAROTROPIC_EOS){
-	  prim(IPR,k,j,il-i) = PoverR(rad, phi, z_cyl) * prim(IDN,k,j,il-i); //prim(IPR,k,j,il); 
+	  if (bval_press_match_flag==0){
+	    prim(IPR,k,j,il-i) = PoverR(rad, phi, z_cyl) * prim(IDN,k,j,il-i); //prim(IPR,k,j,il); 
+	  }else{
+	    prim(IPR,k,j,il-i) = prim(IPR,k,j,il);
+	  }
 	}
 
       }//i
@@ -1165,11 +1171,15 @@ void DiskOuterX1(MeshBlock *pmb, Coordinates *pco, AthenaArray<Real> &prim,FaceF
 	
 	//consider force disk density and temperature profiles too
 	prim(IDN,k,j,iu+i) = prim(IDN,k,j,iu);
-	prim(IVX,k,j,iu+i) = prim(IVX,k,j,iu);
+	prim(IVX,k,j,iu+i) = std::max(prim(IVX,k,j,il), 0.0);
 	prim(IVY,k,j,iu+i) = vel_phi_disk;
 	prim(IVZ,k,j,iu+i) = prim(IVZ,k,j,iu);
 	if (NON_BAROTROPIC_EOS){
-	  prim(IPR,k,j,iu+i) = prim(IPR,k,j,iu); 
+          if (bval_press_match_flag==0){
+            prim(IPR,k,j,iu+i) = PoverR(rad, phi, z_cyl) * prim(IDN,k,j,iu+i); //prim(IPR,k,j,il); 
+          }else{
+	    prim(IPR,k,j,iu+i) = prim(IPR,k,j,iu); 
+	  }
 	}
 
       }//i
