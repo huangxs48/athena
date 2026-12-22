@@ -163,6 +163,7 @@ namespace{
   Real DenProfileCyl(const Real rad, const Real phi, const Real z);
   Real PoverR(const Real rad, const Real phi, const Real z);
   int bval_press_match_flag;
+  Real bval_match_dfloor_multipy;
   Real VelPhiProfileCyl(const Real rad, const Real phi, const Real z);
 }
 
@@ -251,6 +252,7 @@ void Mesh::InitUserMeshData(ParameterInput *pin) {
   gm0 = GM_bh;
   press_ratio = pin->GetOrAddReal("problem", "press_ratio", 1.0e-2);
   bval_press_match_flag = pin->GetOrAddInteger("problem", "bval_press_match_flag", 0);
+  bval_match_dfloor_multipy = pin->GetOrAddReal("problem", "bval_match_dfloor_multipy", 1.0);
 
   // Get parameters for initial density and velocity
   r0 = pin->GetOrAddReal("problem", "r0", 1.0);
@@ -1092,7 +1094,7 @@ void DiskInnerX1(MeshBlock *pmb, Coordinates *pco, AthenaArray<Real> &prim,FaceF
 	//with disk, matching boundary rotation is important.
 	//otherwise the shear with distort the density and pressure
 	//quickly. currently still not the best solution.
-	Real x1_now = pco->x1v(i);
+	Real x1_now = pco->x1v(il-i);
 	Real x2_now = pco->x2v(j);
 	Real x3_now = pco->x3v(k);
 	//convert to cylindral coordinate
@@ -1102,15 +1104,26 @@ void DiskInnerX1(MeshBlock *pmb, Coordinates *pco, AthenaArray<Real> &prim,FaceF
 	Real sin_phi = sin(phi);
 	
 	Real vel_phi_disk = VelPhiProfileCyl(rad, phi, z_cyl);
-	
+
+	//only apply pressure match for gas in the disk
+        Real dens_local = DenProfileCyl(rad, phi, z_cyl);
+
 	//consider force disk density and temperature profiles too
 	prim(IDN,k,j,il-i) = prim(IDN,k,j,il);
 	prim(IVX,k,j,il-i) = std::min(prim(IVX,k,j,il), 0.0);
-	prim(IVY,k,j,il-i) = vel_phi_disk;
+
+	if (dens_local >= bval_match_dfloor_multipy * dfloor){
+	  prim(IVY,k,j,il-i) = vel_phi_disk;
+	}else{
+	  prim(IVY,k,j,il-i) = prim(IVY,k,j,il);
+	}
+
 	prim(IVZ,k,j,il-i) = prim(IVZ,k,j,il);
 	if (NON_BAROTROPIC_EOS){
-	  if (bval_press_match_flag==0){
-	    prim(IPR,k,j,il-i) = PoverR(rad, phi, z_cyl) * prim(IDN,k,j,il-i); //prim(IPR,k,j,il); 
+	  if (bval_press_match_flag==1){
+	    if (dens_local >= bval_match_dfloor_multipy * dfloor){
+	      prim(IPR,k,j,il-i) = PoverR(rad, phi, z_cyl) * prim(IDN,k,j,il-i); //prim(IPR,k,j,il); 
+	    }
 	  }else{
 	    prim(IPR,k,j,il-i) = prim(IPR,k,j,il);
 	  }
@@ -1158,7 +1171,7 @@ void DiskOuterX1(MeshBlock *pmb, Coordinates *pco, AthenaArray<Real> &prim,FaceF
 	//with disk, matching boundary rotation is important.
 	//otherwise the shear with distort the density and pressure
 	//quickly. currently still not the best solution.
-	Real x_now = pco->x1v(i);
+	Real x_now = pco->x1v(iu+i);
 	Real y_now = pco->x2v(j);
 	Real z_now = pco->x3v(k);
 	//convert to cylindral coordinate
@@ -1168,15 +1181,25 @@ void DiskOuterX1(MeshBlock *pmb, Coordinates *pco, AthenaArray<Real> &prim,FaceF
 	Real sin_phi = sin(phi);
 	
 	Real vel_phi_disk = VelPhiProfileCyl(rad, phi, z_cyl);
-	
+        //only apply pressure match for gas in the disk
+        Real dens_local = DenProfileCyl(rad, phi, z_cyl);
+
 	//consider force disk density and temperature profiles too
 	prim(IDN,k,j,iu+i) = prim(IDN,k,j,iu);
 	prim(IVX,k,j,iu+i) = std::max(prim(IVX,k,j,il), 0.0);
-	prim(IVY,k,j,iu+i) = vel_phi_disk;
+	if (dens_local >= bval_match_dfloor_multipy * dfloor){
+	  prim(IVY,k,j,iu+i) = vel_phi_disk;
+	}else{
+	  prim(IVY,k,j,iu+i) = prim(IVY,k,j,iu);
+	}
 	prim(IVZ,k,j,iu+i) = prim(IVZ,k,j,iu);
 	if (NON_BAROTROPIC_EOS){
-          if (bval_press_match_flag==0){
-            prim(IPR,k,j,iu+i) = PoverR(rad, phi, z_cyl) * prim(IDN,k,j,iu+i); //prim(IPR,k,j,il); 
+          if (bval_press_match_flag==1){
+            if (dens_local >= bval_match_dfloor_multipy * dfloor){
+                prim(IPR,k,j,iu+i) = PoverR(rad, phi, z_cyl) * prim(IDN,k,j,iu+i); //prim(IPR,k,j,il); 
+	    }else{
+	        prim(IPR,k,j,iu+i) = prim(IPR,k,j,iu+i);
+	    }
           }else{
 	    prim(IPR,k,j,iu+i) = prim(IPR,k,j,iu); 
 	  }
