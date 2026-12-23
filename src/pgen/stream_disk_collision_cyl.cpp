@@ -161,6 +161,7 @@ namespace{
   Real gm0, r0, rho0, dslope, cs2_r0, cs2_slope; //rename its pslope, p_over_r
   Real press_ratio; //ratio between gas and radiation pressure, only used for initialization
   void GetCylCoord(Real &rad, Real &phi, Real &z_cyl, Real x, Real y, Real z);
+  void GetCartCoord(Real &rad, Real &phi, Real &z_cyl, Real x, Real y, Real z);
   Real DenProfileCyl(const Real rad, const Real phi, const Real z);
   Real PoverR(const Real rad, const Real phi, const Real z);
   int bval_press_match_flag; //flag that uses pressure profile to set boundary pressure 
@@ -419,9 +420,12 @@ int RefinementCondition(MeshBlock *pmb){
 	//             /w(IPR,k,j,i);
 	// Real eps = std::max(epsr, epsp);
 	
-	Real x_now = pmb->pcoord->x1v(i);
-	Real y_now = pmb->pcoord->x2v(j);
-	Real z_now = pmb->pcoord->x3v(k);
+	Real x1v = pmb->pcoord->x1v(i);
+	Real x2v = pmb->pcoord->x2v(j);
+	Real x3v = pmb->pcoord->x3v(k);
+
+	Real x_now, y_now, z_now;
+	GetCartCoord(x_now, y_now, z_now, x1v, x2v, x3v);
 	
 	Real dis_to_inj = sqrt((x_now - x_inj) * (x_now - x_inj)
 			       + (y_now - y_inj) * (y_now - y_inj)
@@ -510,10 +514,12 @@ void Mesh::UserWorkInLoop(){
 	  }
 
 	  //excise BH ISCO
-	  Real x = pcoord->x1v(i);
-	  Real y = pcoord->x2v(j);
-	  Real z = pcoord->x3v(k);
+	  Real x1v = pcoord->x1v(i);
+	  Real x2v = pcoord->x2v(j);
+	  Real x3v = pcoord->x3v(k);
 
+	  Real x, y, z;
+	  GetCartCoord(x, y, z, x1v, x2v, x3v);
 	  Real r = sqrt((x - x_bh) * (x - x_bh)
 			+ (y - y_bh) * (y - y_bh)
 			+ (z - z_bh) * (z - z_bh));
@@ -806,9 +812,12 @@ void Phi_BH_DiskGrav(MeshBlock *pmb, const Real time, const Real dt, const Athen
       for (int i=pmb->is; i<=pmb->ie; i++) {
 	Real rho = prim(IDN,k,j,i);
 
-	Real x = pmb->pcoord->x1v(i);
-	Real y = pmb->pcoord->x2v(j);
-	Real z = pmb->pcoord->x3v(k);
+	Real x1v = pmb->pcoord->x1v(i);
+	Real x2v = pmb->pcoord->x2v(j);
+	Real x3v = pmb->pcoord->x3v(k);
+
+	Real x, y, z;
+	GetCartCoord(x, y, z, x1v, x2v, x3v);
 
 	Real r = sqrt((x - x_bh) * (x - x_bh)
 		      + (y - y_bh) * (y - y_bh)
@@ -818,14 +827,15 @@ void Phi_BH_DiskGrav(MeshBlock *pmb, const Real time, const Real dt, const Athen
 	if (r < r_excise)
 	  continue;
 
-	Real dx = prim(IVX, k,j,i);
-	Real dy = prim(IVY, k,j,i);
-	Real dz = prim(IVZ, k,j,i);
-
 	//acceleration components
 	Real ax = - GM_bh / (r * r) * (x - x_bh)/r;
 	Real ay = - GM_bh / (r * r) * (y - y_bh)/r;
-	Real az = - GM_bh / (r * r) * (z - z_bh)/r;
+	Real az_cart = - GM_bh / (r * r) * (z - z_bh)/r;
+
+	//transform back to cylindrical
+	Real a_r  = std::cos(x2v) * ax + std::sin(x2v) * ay;
+	Real a_ph = -std::sin(x2v) * ax + std::cos(x2v) * ay;
+	Real a_z_cyl  = az_cart;
 	
 	//force conserving internal energy
 	//current internal energy , not adapt to generalized EoS
@@ -833,21 +843,21 @@ void Phi_BH_DiskGrav(MeshBlock *pmb, const Real time, const Real dt, const Athen
 	Real ke_now = 0.5*(1.0/cons(IDN,k,j,i))*(SQR(cons(IM1,k,j,i)) + SQR(cons(IM2,k,j,i)) + SQR(cons(IM3,k,j,i)));
 	Real ie_now = etot_now - ke_now;
 	
-	Real im1_update = cons(IM1,k,j,i) + dt * rho * ax;
-	Real im2_update = cons(IM2,k,j,i) + dt * rho * ay;
-	Real im3_update = cons(IM3,k,j,i) + dt * rho * az;
+	Real im1_update = cons(IM1,k,j,i) + dt * rho * a_r;
+	Real im2_update = cons(IM2,k,j,i) + dt * rho * a_ph;
+	Real im3_update = cons(IM3,k,j,i) + dt * rho * a_z_cyl;
 	
 	Real ek_update = 0.5*(1.0/cons(IDN,k,j,i))*(SQR(im1_update) + SQR(im2_update) + SQR(im3_update));
 	
-	cons(IM1,k,j,i) += dt * rho * ax;
-	cons(IM2,k,j,i) += dt * rho * ay;
-	cons(IM3,k,j,i) += dt * rho * az;
+	cons(IM1,k,j,i) += dt * rho * a_r;
+	cons(IM2,k,j,i) += dt * rho * a_ph;
+	cons(IM3,k,j,i) += dt * rho * a_z_cyl;
 	cons(IEN,k,j,i) = ie_now + ek_update;
 	
 	//store the added source terms
-	pmb->ruser_meshblock_data[0](0,k,j,i) = ax;
-	pmb->ruser_meshblock_data[0](1,k,j,i) = ay;
-	pmb->ruser_meshblock_data[0](2,k,j,i) = az;
+	pmb->ruser_meshblock_data[0](0,k,j,i) = a_r;
+	pmb->ruser_meshblock_data[0](1,k,j,i) = a_ph;
+	pmb->ruser_meshblock_data[0](2,k,j,i) = a_z_cyl;
 	pmb->ruser_meshblock_data[0](3,k,j,i) = ek_update - ke_now;
 	pmb->ruser_meshblock_data[0](4,k,j,i) = dt;
 	pmb->ruser_meshblock_data[0](5,k,j,i) = rho;
@@ -1645,6 +1655,25 @@ void GetCylCoord(Real &rad, Real &phi, Real &z_cyl, Real x1v, Real x2v, Real x3v
     rad = std::sqrt(x1v*x1v + x2v*x2v);
     phi = std::atan2(x2v, x1v);
     z_cyl = x3v;
+  }
+  return;
+}
+
+//----------------------------------------------------------------------------------------
+//! transform cylindrical to Cartesian coordinate
+void GetCartCoord(Real &x, Real &y, Real &z_cart, Real x1v, Real x2v, Real x3v) {
+  if (std::strcmp(COORDINATE_SYSTEM, "cylindrical") == 0) {
+    x = x1v * std::cos(x2v);
+    y = x1v * std::sin(x2v);
+    z_cart = x3v;
+  } else if (std::strcmp(COORDINATE_SYSTEM, "spherical_polar") == 0) {
+    x = x1v * std::sin(x2v) * std::cos(x3v);
+    y = x1v * std::sin(x2v) * std::sin(x3v);
+    z_cart = x1v * std::cos(x2v);
+  } else if (std::strcmp(COORDINATE_SYSTEM, "cartesian") == 0){
+    x = x1v;
+    y = x2v;
+    z_cart = x3v;
   }
   return;
 }
