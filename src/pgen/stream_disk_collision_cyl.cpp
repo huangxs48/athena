@@ -372,9 +372,9 @@ void MeshBlock::InitUserMeshBlockData(ParameterInput *pin)
   Real x3_u = pcoord->x3f(ke);
 
   AllocateUserOutputVariables(6);
-  SetUserOutputVariableName(0, "GravSrc_ax");
-  SetUserOutputVariableName(1, "GravSrc_ay");
-  SetUserOutputVariableName(2, "GravSrc_az");
+  SetUserOutputVariableName(0, "GravSrc_x1");
+  SetUserOutputVariableName(1, "GravSrc_x2");
+  SetUserOutputVariableName(2, "GravSrc_x3");
   SetUserOutputVariableName(3, "GravSrc_ke");
   SetUserOutputVariableName(4, "dt");
   SetUserOutputVariableName(5, "rho");
