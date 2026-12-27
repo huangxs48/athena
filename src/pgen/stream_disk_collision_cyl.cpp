@@ -77,6 +77,7 @@ std::string  opacity_type;
 static int n_tem;
 static int n_rho;
 Real kappa_es;
+Real t_ion_cgs;
 
 //AMR related
 Real max_dens_eps_thresh, min_dens_eps_thresh;
@@ -136,6 +137,26 @@ void RadReflectingInnerX3(MeshBlock *pmb, Coordinates *pco, NRRadiation *prad,
 			  const AthenaArray<Real> &w, FaceField &b, AthenaArray<Real> &ir,
 			  Real time, Real dt, int il, int iu, int jl, int ju, int kl, int ku, int ngh);
 void CopyIntensityInnerX3(Real *iri, Real *iro, int li, int lo, int n_ang);
+
+//user history: mass, kinetic energy and radiation flux integrated over the six boundary faces
+Real massflux_ix1(MeshBlock *pmb, int iout);
+Real massflux_ox1(MeshBlock *pmb, int iout);
+Real massflux_ix2(MeshBlock *pmb, int iout);
+Real massflux_ox2(MeshBlock *pmb, int iout);
+Real massflux_ix3(MeshBlock *pmb, int iout);
+Real massflux_ox3(MeshBlock *pmb, int iout);
+Real keflux_ix1(MeshBlock *pmb, int iout);
+Real keflux_ox1(MeshBlock *pmb, int iout);
+Real keflux_ix2(MeshBlock *pmb, int iout);
+Real keflux_ox2(MeshBlock *pmb, int iout);
+Real keflux_ix3(MeshBlock *pmb, int iout);
+Real keflux_ox3(MeshBlock *pmb, int iout);
+Real radflux_ix1(MeshBlock *pmb, int iout);
+Real radflux_ox1(MeshBlock *pmb, int iout);
+Real radflux_ix2(MeshBlock *pmb, int iout);
+Real radflux_ox2(MeshBlock *pmb, int iout);
+Real radflux_ix3(MeshBlock *pmb, int iout);
+Real radflux_ox3(MeshBlock *pmb, int iout);
 
 Real RadTimeStep(MeshBlock *pmb){
   // //leave the option to force radiation timestep
@@ -240,6 +261,7 @@ void Mesh::InitUserMeshData(ParameterInput *pin) {
   opacity_type = pin->GetOrAddString("problem", "opacity_type", "freefree");
   n_rho = pin->GetOrAddInteger("problem" ,"n_rho", 70);
   n_tem = pin->GetOrAddInteger("problem" ,"n_tem", 140);
+  t_ion_cgs = pin->GetOrAddInteger("problem" ,"t_ion_cgs", 1.0e4);
 
   //AMR thresholds
   max_dens_eps_thresh = pin->GetOrAddReal("problem", "max_dens_eps_thresh", 1.0e8);
@@ -329,7 +351,7 @@ void Mesh::InitUserMeshData(ParameterInput *pin) {
   }
   
   
-  //load talbe 
+  //load talbe
   if (NR_RADIATION_ENABLED || IM_RADIATION_ENABLED){
     //nfre = pin->GetOrAddInteger("radiation", "n_frequency", 1);
     if (opacity_file != "None"){
@@ -338,11 +360,36 @@ void Mesh::InitUserMeshData(ParameterInput *pin) {
       //}else{
 	ReadOpacityTable();
 	//}
-      
+
     }//load opacity table
 
   }
-  
+
+  //enroll user history outputs: mass, KE and radiation flux integrated over the six boundary faces
+  int n_user_hist = 12;
+  if (NR_RADIATION_ENABLED || IM_RADIATION_ENABLED) n_user_hist = 18;
+  AllocateUserHistoryOutput(n_user_hist);
+  EnrollUserHistoryOutput(0, massflux_ix1, "massflux_ix1");//mass flux inner x1
+  EnrollUserHistoryOutput(1, massflux_ox1, "massflux_ox1");//mass flux outer x1
+  EnrollUserHistoryOutput(2, massflux_ix2, "massflux_ix2");//mass flux inner x2
+  EnrollUserHistoryOutput(3, massflux_ox2, "massflux_ox2");//mass flux outer x2
+  EnrollUserHistoryOutput(4, massflux_ix3, "massflux_ix3");//mass flux inner x3
+  EnrollUserHistoryOutput(5, massflux_ox3, "massflux_ox3");//mass flux outer x3
+  EnrollUserHistoryOutput(6, keflux_ix1, "keflux_ix1");//kinetic energy flux inner x1
+  EnrollUserHistoryOutput(7, keflux_ox1, "keflux_ox1");//kinetic energy flux outer x1
+  EnrollUserHistoryOutput(8, keflux_ix2, "keflux_ix2");//kinetic energy flux inner x2
+  EnrollUserHistoryOutput(9, keflux_ox2, "keflux_ox2");//kinetic energy flux outer x2
+  EnrollUserHistoryOutput(10, keflux_ix3, "keflux_ix3");//kinetic energy flux inner x3
+  EnrollUserHistoryOutput(11, keflux_ox3, "keflux_ox3");//kinetic energy flux outer x3
+  if (NR_RADIATION_ENABLED || IM_RADIATION_ENABLED){
+    EnrollUserHistoryOutput(12, radflux_ix1, "radflux_ix1");//radiation flux inner x1
+    EnrollUserHistoryOutput(13, radflux_ox1, "radflux_ox1");//radiation flux outer x1
+    EnrollUserHistoryOutput(14, radflux_ix2, "radflux_ix2");//radiation flux inner x2
+    EnrollUserHistoryOutput(15, radflux_ox2, "radflux_ox2");//radiation flux outer x2
+    EnrollUserHistoryOutput(16, radflux_ix3, "radflux_ix3");//radiation flux inner x3
+    EnrollUserHistoryOutput(17, radflux_ox3, "radflux_ox3");//radiation flux outer x3
+  }
+
   return;
 }
 
@@ -707,7 +754,8 @@ void MeshBlock::ProblemGenerator(ParameterInput *pin) {
 
 	  // electron scattering opacity, hard coded for now
 	  kappa_s = kappa_es;
-	  Real T_ion = 1.0e4;//ionization temperature, below which assuming kappa_scatter=0
+	  if (temp_cgs < t_ion_cgs)
+	    kappa_s = 1.0e-12;
 	  Real T_dust = 4.0e3;//where roughly opacity rises again due to dust, what to do for this?
 
 	  //approximated, intiial use free-free opacity
@@ -1149,9 +1197,23 @@ void DiskInnerX1(MeshBlock *pmb, Coordinates *pco, AthenaArray<Real> &prim,FaceF
 
 	prim(IVZ,k,j,il-i) = prim(IVZ,k,j,il);
 	if (NON_BAROTROPIC_EOS){
+	  Real temp_disk = PoverR(rad, phi, z_cyl);
+	  Real trad_disk;
 	  if (bval_press_match_flag==1){
 	    if (dens_local >= bval_match_dfloor_multipy * d_amb){
-	      prim(IPR,k,j,il-i) = PoverR(rad, phi, z_cyl) * prim(IDN,k,j,il-i); //prim(IPR,k,j,il); 
+	      if (solve_init_eq_temp == 1 && (NR_RADIATION_ENABLED || IM_RADIATION_ENABLED)){
+		//didn't verify yet
+		Real temp_eq;
+		Real dens_disk_ = std::max(dens_local, d_amb);
+		Real coef4_ = pmb->pnrrad->prat / 3.0 / dens_disk_;
+		Real const_ = -PoverR(rad, phi, z_cyl);
+		int bad_cell_flag = FouthPolyRoot(coef4_, const_, temp_eq);
+		if (bad_cell_flag != -1 && !std::isnan(temp_eq)){
+		  temp_disk = temp_eq;
+		  trad_disk = temp_eq;
+		}
+	      }//end solve temp
+	      prim(IPR,k,j,il-i) = temp_disk * prim(IDN,k,j,il-i); //prim(IPR,k,j,il); 
 	    }else{
 	      prim(IPR,k,j,il-i) = prim(IPR,k,j,il);
 	    }
@@ -1225,9 +1287,23 @@ void DiskOuterX1(MeshBlock *pmb, Coordinates *pco, AthenaArray<Real> &prim,FaceF
 	}
 	prim(IVZ,k,j,iu+i) = prim(IVZ,k,j,iu);
 	if (NON_BAROTROPIC_EOS){
+	  Real temp_disk = PoverR(rad, phi, z_cyl);
+	  Real trad_disk;
           if (bval_press_match_flag==1){
+	    if (solve_init_eq_temp == 1 && (NR_RADIATION_ENABLED || IM_RADIATION_ENABLED)){
+		//didn't verify yet
+		Real temp_eq;
+		Real dens_disk_ = std::max(dens_local, d_amb);
+		Real coef4_ = pmb->pnrrad->prat / 3.0 / dens_disk_;
+		Real const_ = -PoverR(rad, phi, z_cyl);
+		int bad_cell_flag = FouthPolyRoot(coef4_, const_, temp_eq);
+		if (bad_cell_flag != -1 && !std::isnan(temp_eq)){
+		  temp_disk = temp_eq;
+		  trad_disk = temp_eq;
+		}
+	      }
             if (dens_local >= bval_match_dfloor_multipy * d_amb){
-                prim(IPR,k,j,iu+i) = PoverR(rad, phi, z_cyl) * prim(IDN,k,j,iu+i); //prim(IPR,k,j,il); 
+                prim(IPR,k,j,iu+i) = temp_disk * prim(IDN,k,j,iu+i); //prim(IPR,k,j,il); 
 	    }else{
 	        prim(IPR,k,j,iu+i) = prim(IPR,k,j,iu);
 	    }
@@ -1429,9 +1505,14 @@ void FreeFreeOpacity(MeshBlock *pmb, AthenaArray<Real> &prim){
 	Real kappa_unit = 1.0 / rho_unit / l_unit;
 	
 	Real kappa_s, kappa_ross, kappa_planck;
-	kappa_s = kappa_es;
 	kappa_ross = kappa_ff_ross(temp, rho);
 	kappa_planck = kappa_ff_planck(temp, rho);
+
+	// electron scattering opacity, hard coded for now
+	kappa_s = kappa_es;
+	if (temp_cgs < t_ion_cgs)
+	    kappa_s = 1.0e-12;
+	Real T_dust = 4.0e3;//where roughly opacity rises again due to dust, what to do for this?
 	
 	pnrrad->sigma_s(k,j,i,0) = rho * (kappa_s / kappa_unit); //scatter
 	pnrrad->sigma_a(k,j,i,0) = rho * (kappa_ross / kappa_unit); //rosseland mean
@@ -1638,6 +1719,316 @@ void combineopacity(const Real rho, const Real tgas, Real &kappa_ross, Real &kap
 }
 
 /* end utility functions */
+
+
+/* user history outputs: integrate mass, kinetic energy and radiation flux
+   times face area over each of the six boundary faces of the meshblock */
+
+Real massflux_ix1(MeshBlock *pmb, int iout){
+  Real massflux = 0.0;
+  int is=pmb->is, ie=pmb->ie, js=pmb->js, je=pmb->je, ks=pmb->ks, ke=pmb->ke;
+
+  AthenaArray<Real> x1flux = pmb->phydro->flux[X1DIR];
+  if (pmb->pbval->get_apply_bndry_fn_flag(BoundaryFace::inner_x1)){
+    for (int k=ks; k<=ke; k++){
+      for (int j=js; j<=je; j++){
+	massflux += pmb->pcoord->GetFace1Area(k,j,is)*x1flux(IDN,k,j,is);//x1flux(IDN) is the density flux
+      }
+    }
+  }
+  x1flux.DeleteAthenaArray();
+
+  return massflux;
+}
+
+Real massflux_ox1(MeshBlock *pmb, int iout){
+  Real massflux = 0.0;
+  int is=pmb->is, ie=pmb->ie, js=pmb->js, je=pmb->je, ks=pmb->ks, ke=pmb->ke;
+
+  AthenaArray<Real> x1flux = pmb->phydro->flux[X1DIR];
+  if (pmb->pbval->get_apply_bndry_fn_flag(BoundaryFace::outer_x1)){
+    for (int k=ks; k<=ke; k++){
+      for (int j=js; j<=je; j++){
+	massflux += pmb->pcoord->GetFace1Area(k,j,ie+1)*x1flux(IDN,k,j,ie+1);
+      }
+    }
+  }
+  x1flux.DeleteAthenaArray();
+
+  return massflux;
+}
+
+Real massflux_ix2(MeshBlock *pmb, int iout){
+  Real massflux = 0.0;
+  int is=pmb->is, ie=pmb->ie, js=pmb->js, je=pmb->je, ks=pmb->ks, ke=pmb->ke;
+
+  AthenaArray<Real> x2flux = pmb->phydro->flux[X2DIR];
+  if (pmb->pbval->get_apply_bndry_fn_flag(BoundaryFace::inner_x2)){
+    for (int k=ks; k<=ke; k++){
+      for (int i=is; i<=ie; i++){
+	massflux += pmb->pcoord->GetFace2Area(k,js,i)*x2flux(IDN,k,js,i);
+      }
+    }
+  }
+  x2flux.DeleteAthenaArray();
+
+  return massflux;
+}
+
+Real massflux_ox2(MeshBlock *pmb, int iout){
+  Real massflux = 0.0;
+  int is=pmb->is, ie=pmb->ie, js=pmb->js, je=pmb->je, ks=pmb->ks, ke=pmb->ke;
+
+  AthenaArray<Real> x2flux = pmb->phydro->flux[X2DIR];
+  if (pmb->pbval->get_apply_bndry_fn_flag(BoundaryFace::outer_x2)){
+    for (int k=ks; k<=ke; k++){
+      for (int i=is; i<=ie; i++){
+	massflux += pmb->pcoord->GetFace2Area(k,je+1,i)*x2flux(IDN,k,je+1,i);
+      }
+    }
+  }
+  x2flux.DeleteAthenaArray();
+
+  return massflux;
+}
+
+Real massflux_ix3(MeshBlock *pmb, int iout){
+  Real massflux = 0.0;
+  int is=pmb->is, ie=pmb->ie, js=pmb->js, je=pmb->je, ks=pmb->ks, ke=pmb->ke;
+
+  AthenaArray<Real> x3flux = pmb->phydro->flux[X3DIR];
+  if (pmb->pbval->get_apply_bndry_fn_flag(BoundaryFace::inner_x3)){
+    for (int j=js; j<=je; j++){
+      for (int i=is; i<=ie; i++){
+	massflux += pmb->pcoord->GetFace3Area(ks,j,i)*x3flux(IDN,ks,j,i);
+      }
+    }
+  }
+  x3flux.DeleteAthenaArray();
+
+  return massflux;
+}
+
+Real massflux_ox3(MeshBlock *pmb, int iout){
+  Real massflux = 0.0;
+  int is=pmb->is, ie=pmb->ie, js=pmb->js, je=pmb->je, ks=pmb->ks, ke=pmb->ke;
+
+  AthenaArray<Real> x3flux = pmb->phydro->flux[X3DIR];
+  if (pmb->pbval->get_apply_bndry_fn_flag(BoundaryFace::outer_x3)){
+    for (int j=js; j<=je; j++){
+      for (int i=is; i<=ie; i++){
+	massflux += pmb->pcoord->GetFace3Area(ke+1,j,i)*x3flux(IDN,ke+1,j,i);
+      }
+    }
+  }
+  x3flux.DeleteAthenaArray();
+
+  return massflux;
+}
+
+Real keflux_ix1(MeshBlock *pmb, int iout){
+  Real keflux = 0.0;
+  int is=pmb->is, ie=pmb->ie, js=pmb->js, je=pmb->je, ks=pmb->ks, ke=pmb->ke;
+
+  AthenaArray<Real> x1flux = pmb->phydro->flux[X1DIR];
+  AthenaArray<Real> &w = pmb->phydro->w;
+  if (pmb->pbval->get_apply_bndry_fn_flag(BoundaryFace::inner_x1)){
+    for (int k=ks; k<=ke; k++){
+      for (int j=js; j<=je; j++){
+	Real vsq = SQR(w(IVX,k,j,is)) + SQR(w(IVY,k,j,is)) + SQR(w(IVZ,k,j,is));
+	keflux += 0.5*vsq*pmb->pcoord->GetFace1Area(k,j,is)*x1flux(IDN,k,j,is);//0.5 v^2 times mass flux
+      }
+    }
+  }
+  x1flux.DeleteAthenaArray();
+
+  return keflux;
+}
+
+Real keflux_ox1(MeshBlock *pmb, int iout){
+  Real keflux = 0.0;
+  int is=pmb->is, ie=pmb->ie, js=pmb->js, je=pmb->je, ks=pmb->ks, ke=pmb->ke;
+
+  AthenaArray<Real> x1flux = pmb->phydro->flux[X1DIR];
+  AthenaArray<Real> &w = pmb->phydro->w;
+  if (pmb->pbval->get_apply_bndry_fn_flag(BoundaryFace::outer_x1)){
+    for (int k=ks; k<=ke; k++){
+      for (int j=js; j<=je; j++){
+	Real vsq = SQR(w(IVX,k,j,ie)) + SQR(w(IVY,k,j,ie)) + SQR(w(IVZ,k,j,ie));
+	keflux += 0.5*vsq*pmb->pcoord->GetFace1Area(k,j,ie+1)*x1flux(IDN,k,j,ie+1);
+      }
+    }
+  }
+  x1flux.DeleteAthenaArray();
+
+  return keflux;
+}
+
+Real keflux_ix2(MeshBlock *pmb, int iout){
+  Real keflux = 0.0;
+  int is=pmb->is, ie=pmb->ie, js=pmb->js, je=pmb->je, ks=pmb->ks, ke=pmb->ke;
+
+  AthenaArray<Real> x2flux = pmb->phydro->flux[X2DIR];
+  AthenaArray<Real> &w = pmb->phydro->w;
+  if (pmb->pbval->get_apply_bndry_fn_flag(BoundaryFace::inner_x2)){
+    for (int k=ks; k<=ke; k++){
+      for (int i=is; i<=ie; i++){
+	Real vsq = SQR(w(IVX,k,js,i)) + SQR(w(IVY,k,js,i)) + SQR(w(IVZ,k,js,i));
+	keflux += 0.5*vsq*pmb->pcoord->GetFace2Area(k,js,i)*x2flux(IDN,k,js,i);
+      }
+    }
+  }
+  x2flux.DeleteAthenaArray();
+
+  return keflux;
+}
+
+Real keflux_ox2(MeshBlock *pmb, int iout){
+  Real keflux = 0.0;
+  int is=pmb->is, ie=pmb->ie, js=pmb->js, je=pmb->je, ks=pmb->ks, ke=pmb->ke;
+
+  AthenaArray<Real> x2flux = pmb->phydro->flux[X2DIR];
+  AthenaArray<Real> &w = pmb->phydro->w;
+  if (pmb->pbval->get_apply_bndry_fn_flag(BoundaryFace::outer_x2)){
+    for (int k=ks; k<=ke; k++){
+      for (int i=is; i<=ie; i++){
+	Real vsq = SQR(w(IVX,k,je,i)) + SQR(w(IVY,k,je,i)) + SQR(w(IVZ,k,je,i));
+	keflux += 0.5*vsq*pmb->pcoord->GetFace2Area(k,je+1,i)*x2flux(IDN,k,je+1,i);
+      }
+    }
+  }
+  x2flux.DeleteAthenaArray();
+
+  return keflux;
+}
+
+Real keflux_ix3(MeshBlock *pmb, int iout){
+  Real keflux = 0.0;
+  int is=pmb->is, ie=pmb->ie, js=pmb->js, je=pmb->je, ks=pmb->ks, ke=pmb->ke;
+
+  AthenaArray<Real> x3flux = pmb->phydro->flux[X3DIR];
+  AthenaArray<Real> &w = pmb->phydro->w;
+  if (pmb->pbval->get_apply_bndry_fn_flag(BoundaryFace::inner_x3)){
+    for (int j=js; j<=je; j++){
+      for (int i=is; i<=ie; i++){
+	Real vsq = SQR(w(IVX,ks,j,i)) + SQR(w(IVY,ks,j,i)) + SQR(w(IVZ,ks,j,i));
+	keflux += 0.5*vsq*pmb->pcoord->GetFace3Area(ks,j,i)*x3flux(IDN,ks,j,i);
+      }
+    }
+  }
+  x3flux.DeleteAthenaArray();
+
+  return keflux;
+}
+
+Real keflux_ox3(MeshBlock *pmb, int iout){
+  Real keflux = 0.0;
+  int is=pmb->is, ie=pmb->ie, js=pmb->js, je=pmb->je, ks=pmb->ks, ke=pmb->ke;
+
+  AthenaArray<Real> x3flux = pmb->phydro->flux[X3DIR];
+  AthenaArray<Real> &w = pmb->phydro->w;
+  if (pmb->pbval->get_apply_bndry_fn_flag(BoundaryFace::outer_x3)){
+    for (int j=js; j<=je; j++){
+      for (int i=is; i<=ie; i++){
+	Real vsq = SQR(w(IVX,ke,j,i)) + SQR(w(IVY,ke,j,i)) + SQR(w(IVZ,ke,j,i));
+	keflux += 0.5*vsq*pmb->pcoord->GetFace3Area(ke+1,j,i)*x3flux(IDN,ke+1,j,i);
+      }
+    }
+  }
+  x3flux.DeleteAthenaArray();
+
+  return keflux;
+}
+
+Real radflux_ix1(MeshBlock *pmb, int iout){
+  Real radflux = 0.0;
+  int is=pmb->is, ie=pmb->ie, js=pmb->js, je=pmb->je, ks=pmb->ks, ke=pmb->ke;
+
+  if (pmb->pbval->get_apply_bndry_fn_flag(BoundaryFace::inner_x1)){
+    for (int k=ks; k<=ke; k++){
+      for (int j=js; j<=je; j++){
+	radflux += pmb->pcoord->GetFace1Area(k,j,is)*pmb->pnrrad->rad_mom(IFR1,k,j,is);//Fr1 lab frame at the boundary cell
+      }
+    }
+  }
+
+  return radflux;
+}
+
+Real radflux_ox1(MeshBlock *pmb, int iout){
+  Real radflux = 0.0;
+  int is=pmb->is, ie=pmb->ie, js=pmb->js, je=pmb->je, ks=pmb->ks, ke=pmb->ke;
+
+  if (pmb->pbval->get_apply_bndry_fn_flag(BoundaryFace::outer_x1)){
+    for (int k=ks; k<=ke; k++){
+      for (int j=js; j<=je; j++){
+	radflux += pmb->pcoord->GetFace1Area(k,j,ie+1)*pmb->pnrrad->rad_mom(IFR1,k,j,ie);
+      }
+    }
+  }
+
+  return radflux;
+}
+
+Real radflux_ix2(MeshBlock *pmb, int iout){
+  Real radflux = 0.0;
+  int is=pmb->is, ie=pmb->ie, js=pmb->js, je=pmb->je, ks=pmb->ks, ke=pmb->ke;
+
+  if (pmb->pbval->get_apply_bndry_fn_flag(BoundaryFace::inner_x2)){
+    for (int k=ks; k<=ke; k++){
+      for (int i=is; i<=ie; i++){
+	radflux += pmb->pcoord->GetFace2Area(k,js,i)*pmb->pnrrad->rad_mom(IFR2,k,js,i);//Fr2 lab frame
+      }
+    }
+  }
+
+  return radflux;
+}
+
+Real radflux_ox2(MeshBlock *pmb, int iout){
+  Real radflux = 0.0;
+  int is=pmb->is, ie=pmb->ie, js=pmb->js, je=pmb->je, ks=pmb->ks, ke=pmb->ke;
+
+  if (pmb->pbval->get_apply_bndry_fn_flag(BoundaryFace::outer_x2)){
+    for (int k=ks; k<=ke; k++){
+      for (int i=is; i<=ie; i++){
+	radflux += pmb->pcoord->GetFace2Area(k,je+1,i)*pmb->pnrrad->rad_mom(IFR2,k,je,i);
+      }
+    }
+  }
+
+  return radflux;
+}
+
+Real radflux_ix3(MeshBlock *pmb, int iout){
+  Real radflux = 0.0;
+  int is=pmb->is, ie=pmb->ie, js=pmb->js, je=pmb->je, ks=pmb->ks, ke=pmb->ke;
+
+  if (pmb->pbval->get_apply_bndry_fn_flag(BoundaryFace::inner_x3)){
+    for (int j=js; j<=je; j++){
+      for (int i=is; i<=ie; i++){
+	radflux += pmb->pcoord->GetFace3Area(ks,j,i)*pmb->pnrrad->rad_mom(IFR3,ks,j,i);//Fr3 lab frame
+      }
+    }
+  }
+
+  return radflux;
+}
+
+Real radflux_ox3(MeshBlock *pmb, int iout){
+  Real radflux = 0.0;
+  int is=pmb->is, ie=pmb->ie, js=pmb->js, je=pmb->je, ks=pmb->ks, ke=pmb->ke;
+
+  if (pmb->pbval->get_apply_bndry_fn_flag(BoundaryFace::outer_x3)){
+    for (int j=js; j<=je; j++){
+      for (int i=is; i<=ie; i++){
+	radflux += pmb->pcoord->GetFace3Area(ke+1,j,i)*pmb->pnrrad->rad_mom(IFR3,ke,j,i);
+      }
+    }
+  }
+
+  return radflux;
+}
 
 namespace {
 //----------------------------------------------------------------------------------------
