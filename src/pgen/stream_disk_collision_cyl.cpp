@@ -689,7 +689,7 @@ void Mesh::UserWorkInLoop(){
     }//loop over meshblocks
 
     if (local_max_er > er_max_print_threshold){
-      std::cout<< "### LARGE E_r: Local radiation energy is larger than threshold at t=" << time <<
+      std::cout<< "### LARGE E_r: Local radiation energy is larger than threshold at t=" << time
 	       << " x1v=" << local_x1v
 	       << " x2v=" << local_x2v
 	       << " x3v=" << local_x3v
