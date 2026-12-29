@@ -43,6 +43,8 @@ static Real temp_unit, l_unit, rho_unit;
 static Real vel_unit, time_unit; //derived units
 static Real tfloor, tceiling;
 static Real dfloor, pfloor, d_amb, p_amb;
+int er_max_debug;
+Real er_max_print_threshold;
 
 static int bh_grav_flag;
 static Real GM_bh;
@@ -218,6 +220,9 @@ void Mesh::InitUserMeshData(ParameterInput *pin) {
   pfloor = pin->GetOrAddReal("hydro", "pfloor", 0.001);
   d_amb = pin->GetOrAddReal("problem", "d_amb", 0.0001);
   p_amb = pin->GetOrAddReal("problem", "p_amb", 0.001);
+
+  er_max_debug = pin->GetOrAddInteger("problem", "er_max_debug", 0);
+  er_max_print_threshold = pin->GetOrAddReal("radiation", "er_max_print_threshold", HUGE_NUMBER);
 
   bh_grav_flag = pin->GetOrAddInteger("problem", "bh_grav_flag", 0);
   GM_bh = pin->GetOrAddReal("problem", "GM_bh", 1.0);
@@ -607,7 +612,7 @@ void Mesh::UserWorkInLoop(){
 	    phydro->w(IVZ,k,j,i) = 0.0;
 	    phydro->w(IPR,k,j,i) = pfloor;
 
-	    // mirror into conservatives so the excision survives the next ConsToPrim
+	    // also update the conservatives
 	    phydro->u(IDN,k,j,i) = dfloor;
 	    phydro->u(IM1,k,j,i) = 0.0;
 	    phydro->u(IM2,k,j,i) = 0.0;
@@ -630,10 +635,77 @@ void Mesh::UserWorkInLoop(){
 	}//i
       }//j
     }//k
-
-
   }//loop over meshblocks
 
+  //find Er increase region
+  
+  //additional radiation debug
+  if ((NR_RADIATION_ENABLED || IM_RADIATION_ENABLED) && er_max_debug>0){
+    Real local_max_er=0.0, local_max_tgas=1.0e-24;
+    int i_local=-1, j_local=-1, k_local=-1, gid_local=-1;
+    Real local_x1v=-1.0, local_x2v=-1.0, local_x3v=-1.0;
+    Real local_sigmas=0, local_sigmap=0, local_sigmaa=0;
+    Real local_dens=0, local_vx1=0, local_vx2=0, local_vx3=0;
+    
+    for(int nb=0; nb<nblocal; ++nb){ //loop over meshblocks on the same core
+
+      MeshBlock *pmb = my_blocks(nb);
+      NRRadiation *prad = pmb->pnrrad;
+      Hydro *phydro = pmb->phydro;
+      Coordinates *pcoord = pmb->pcoord;
+
+      for(int k=pmb->ks; k<=pmb->ke; k++){
+	for(int j=pmb->js; j<=pmb->je; j++){
+	  for(int i=pmb->is; i<=pmb->ie; i++){
+	    Real er_now = 0.0;
+	    for (int n=0; n<prad->nang; ++n){
+	      er_now += prad->wmu(n) * prad->ir(k,j,i,n);
+	    }
+	    Real tgas_now = pmb->phydro->w(IPR,k,j,i)/pmb->phydro->w(IDN,k,j,i);
+
+	    if (er_now > local_max_er){
+	      local_max_er = er_now;
+	      i_local=i; j_local=j; k_local=k;
+	      gid_local = pmb->gid;
+	      local_x1v = pcoord->x1v(i);
+	      local_x2v = pcoord->x2v(j);
+	      local_x3v = pcoord->x3v(k);
+	      //other physical variables
+	      //single frequency
+	      local_sigmas = prad->sigma_s(k,j,i,0);
+	      local_sigmap = prad->sigma_p(k,j,i,0);
+	      local_sigmaa = prad->sigma_a(k,j,i,0);
+	      local_dens = phydro->w(IDN,k,j,i);
+	      local_vx1 = phydro->w(IVX,k,j,i);
+	      local_vx2 = phydro->w(IVY,k,j,i);
+	      local_vx3 = phydro->w(IVZ,k,j,i);
+	    }
+	    if (tgas_now > local_max_tgas)
+	      local_max_tgas = tgas_now;
+	  }
+	}
+      }
+      
+    }//loop over meshblocks
+
+    if (local_max_er > er_max_print_threshold){
+      std::cout<< "### LARGE E_r: Local radiation energy is larger than threshold at t=" << time <<
+	       << " x1v=" << local_x1v
+	       << " x2v=" << local_x2v
+	       << " x3v=" << local_x3v
+	       << " max_er=" << local_max_er
+	       << " max_tgas=" << local_max_tgas
+	       << " sigmas=" << local_sigmas << " sigmaa=" << local_sigmaa << " sigmap=" << local_sigmap
+	       << " dens=" << local_dens
+	       << " vx1=" << local_vx1 << " vx2=" << local_vx2 << " vx3=" << local_vx3
+	       << " gid=" << gid_local
+	       << " k=" << k_local << " j=" << j_local << " i=" << i_local
+	       << " rank=" << Globals::my_rank
+	       << std::endl;
+    }
+    
+  }//radiation debug
+  
 }
 
 void MeshBlock::UserWorkBeforeOutput(ParameterInput *pin){
