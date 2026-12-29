@@ -120,6 +120,8 @@ void StreamInjectInnerX1(MeshBlock *pmb, Coordinates *pco, AthenaArray<Real> &pr
 			 Real time, Real dt, int il, int iu, int jl, int ju, int kl, int ku, int ngh);
 void DiskInnerX1(MeshBlock *pmb, Coordinates *pco, AthenaArray<Real> &prim,FaceField &b,
 		 Real time, Real dt, int il, int iu, int jl, int ju, int kl, int ku, int ngh);
+
+int rad_innerx1_single_dir_flag;
 void RadInnerX1(MeshBlock *pmb, Coordinates *pco, NRRadiation *prad,
 	        const AthenaArray<Real> &w, FaceField &b, AthenaArray<Real> &ir,
         	Real time, Real dt, int is, int ie, int js, int je, int ks, int ke, int ngh);
@@ -221,7 +223,7 @@ void Mesh::InitUserMeshData(ParameterInput *pin) {
   d_amb = pin->GetOrAddReal("problem", "d_amb", 0.0001);
   p_amb = pin->GetOrAddReal("problem", "p_amb", 0.001);
 
-  er_max_debug = pin->GetOrAddInteger("problem", "er_max_debug", 0);
+  er_max_debug = pin->GetOrAddInteger("radiation", "er_max_debug", 0);
   er_max_print_threshold = pin->GetOrAddReal("radiation", "er_max_print_threshold", HUGE_NUMBER);
 
   bh_grav_flag = pin->GetOrAddInteger("problem", "bh_grav_flag", 0);
@@ -260,6 +262,7 @@ void Mesh::InitUserMeshData(ParameterInput *pin) {
 
   vx_bval_innerx3 = pin->GetOrAddReal("problem", "vx_bval_innerx3", 0.0);
   vy_bval_innerx3 = pin->GetOrAddReal("problem", "vy_bval_innerx3", 0.0);
+  rad_innerx1_single_dir_flag = pin->GetOrAddInteger("problem", "rad_innerx1_single_dir_flag", 0);
 
   //opacity
   kappa_es = pin->GetOrAddReal("problem", "kappa_es", 0.34);
@@ -1318,7 +1321,13 @@ void DiskInnerX1(MeshBlock *pmb, Coordinates *pco, AthenaArray<Real> &prim,FaceF
 	      prim(IPR,k,j,il-i) = prim(IPR,k,j,il);
 	    }
 	  }else{
-	    prim(IPR,k,j,il-i) = prim(IPR,k,j,il);
+	    //normal outflow, limit the temperature when having radiation
+	    if (NR_RADIATION_ENABLED || IM_RADIATION_ENABLED){
+	      Real t_ceiling = pmb->pnrrad->t_ceiling_(k,j,il);
+	      prim(IPR,k,j,il-i) = std::min(prim(IPR,k,j,il), prim(IDN,k,j,il-i)*t_ceiling);
+	    }else{
+	      prim(IPR,k,j,il-i) = prim(IPR,k,j,il);
+	    }
 	  }
 	}
 
@@ -1341,9 +1350,18 @@ void RadInnerX1(MeshBlock *pmb, Coordinates *pco, NRRadiation *prad,
   for (int i=1; i<=ngh; ++i) {
   for (int ifr=0; ifr<nfreq; ++ifr){
     for(int n=0; n<nang; ++n){
+      
       int ang=ifr*nang+n;
-      //simple copy
-      ir(k,j,is-i,ang) = ir(k,j,is,ang);
+      if (rad_innerx1_single_dir_flag == 1){
+	//single direction intensities
+	Real mux = pmb->pnrrad->mu(0,k,j,is,n);
+	ir(k,j,is-i,ang) = (mux < 0.0) ? ir(k,j,is,ang) : 0.0;
+      }else{
+	//simple copy, but limit temperature
+	Real t_ceiling = pmb->pnrrad->t_ceiling_(k,j,is);
+	Real ir_ceiling = t_ceiling * t_ceiling * t_ceiling * t_ceiling;
+	ir(k,j,is-i,ang) = std::min(ir(k,j,is,ang), ir_ceiling);
+      }
 
     }// end n
   }// end ifr
