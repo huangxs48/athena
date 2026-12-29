@@ -41,7 +41,7 @@
 
 static Real temp_unit, l_unit, rho_unit;
 static Real vel_unit, time_unit; //derived units
-static Real tfloor;
+static Real tfloor, tceiling;
 static Real dfloor, pfloor, d_amb, p_amb;
 
 static int bh_grav_flag;
@@ -213,6 +213,7 @@ void Mesh::InitUserMeshData(ParameterInput *pin) {
   time_unit = l_unit/vel_unit;
 
   tfloor = pin->GetOrAddReal("radiation", "tfloor", 0.001);
+  tceiling = pin->GetOrAddReal("radiation", "tceiling", 1.0e8);
   dfloor = pin->GetOrAddReal("hydro", "dfloor", 0.001);
   pfloor = pin->GetOrAddReal("hydro", "pfloor", 0.001);
   d_amb = pin->GetOrAddReal("problem", "d_amb", 0.0001);
@@ -438,7 +439,20 @@ void MeshBlock::InitUserMeshBlockData(ParameterInput *pin)
 	std::cout<<"Using Opacity Type:"<<opacity_type<<std::endl;
 	
     }//otherwise  multigroup
-    
+
+    //assign temperature limits to radiation
+    int nc1 = block_size.nx1 + 2*NGHOST;
+    int nc2 = (block_size.nx2 > 1) ? block_size.nx2 + 2*NGHOST : 1;
+    int nc3 = (block_size.nx3 > 1) ? block_size.nx3 + 2*NGHOST : 1;
+    for (int k=0; k<nc3; ++k){
+      for (int j=0; j<nc2; ++j){
+        for (int i=0; i<nc1; ++i){
+          pnrrad->t_ceiling_(k,j,i) = tceiling;
+	  pnrrad->t_floor_(k,j,i) = tfloor;
+	}
+      }
+    }
+  
   }
 
   return;
@@ -517,7 +531,7 @@ void Mesh::UserWorkInLoop(){
 
 	  // debug
 	  for (int n=0; n<(NHYDRO); n++){
-	    if (std::isnan(phydro->u(n,k,j,i))){
+	    if (!std::isfinite(phydro->u(n,k,j,i))){
 	      std::stringstream msg;
 	      msg << "### FATAL ERROR: NaN detected in hydro conserved vars"
 	          << " x1v=" << pcoord->x1v(i)
@@ -558,6 +572,20 @@ void Mesh::UserWorkInLoop(){
 	    phydro->u(IM1,k,j,i) = dens*v1n;
 	    phydro->u(IM2,k,j,i) = dens*v2n;
 	    phydro->u(IM3,k,j,i) = dens*v3n;
+	  }
+
+	  //temporary test, temperature ceiling also add to gas
+	  if (NR_RADIATION_ENABLED || IM_RADIATION_ENABLED){
+	    Real t_ceiling = pmb->pnrrad->t_ceiling_(k,j,i);
+	    Real t_now = phydro->w(IPR,k,j,i) / phydro->w(IDN,k,j,i);
+
+	    if (t_now > t_ceiling){
+	      Real dens = phydro->u(IDN,k,j,i);
+	      Real ke = 0.5*(SQR(phydro->u(IM1,k,j,i))+SQR(phydro->u(IM2,k,j,i))
+			   +SQR(phydro->u(IM3,k,j,i)))/dens;
+	      phydro->w(IPR,k,j,i) = t_ceiling * phydro->w(IDN,k,j,i);
+	      phydro->u(IEN,k,j,i) = ke + t_ceiling * dens/(gamma_gas - 1.0);
+	    }
 	  }
 
 	  //excise BH ISCO
